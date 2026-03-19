@@ -29,6 +29,25 @@ export type GatewayProbeResult = {
   configSnapshot: unknown;
 };
 
+function isLocalSharedAuthScopeFailure(opts: {
+  url: string;
+  auth?: GatewayProbeAuth;
+  result: GatewayProbeResult;
+}): boolean {
+  if (!opts.auth?.token && !opts.auth?.password) {
+    return false;
+  }
+  if (!opts.result.error?.includes(`missing scope: ${READ_SCOPE}`)) {
+    return false;
+  }
+  try {
+    const hostname = new URL(opts.url).hostname;
+    return isLoopbackHost(hostname);
+  } catch {
+    return false;
+  }
+}
+
 export async function probeGateway(opts: {
   url: string;
   auth?: GatewayProbeAuth;
@@ -36,71 +55,56 @@ export async function probeGateway(opts: {
   includeDetails?: boolean;
   detailLevel?: "none" | "presence" | "full";
 }): Promise<GatewayProbeResult> {
-  const startedAt = Date.now();
-  const instanceId = randomUUID();
-  let connectLatencyMs: number | null = null;
-  let connectError: string | null = null;
-  let close: GatewayProbeClose | null = null;
-
-  const disableDeviceIdentity = (() => {
-    try {
-      const hostname = new URL(opts.url).hostname;
-      // Local authenticated probes should stay device-bound so read/detail RPCs
-      // are not scope-limited by the shared-auth scope stripping hardening.
-      return isLoopbackHost(hostname) && !(opts.auth?.token || opts.auth?.password);
-    } catch {
-      return false;
-    }
-  })();
-
   const detailLevel = opts.includeDetails === false ? "none" : (opts.detailLevel ?? "full");
+  const attemptProbe = async (auth?: GatewayProbeAuth): Promise<GatewayProbeResult> => {
+    const startedAt = Date.now();
+    const instanceId = randomUUID();
+    let connectLatencyMs: number | null = null;
+    let connectError: string | null = null;
+    let close: GatewayProbeClose | null = null;
 
-  return await new Promise<GatewayProbeResult>((resolve) => {
-    let settled = false;
-    const settle = (result: Omit<GatewayProbeResult, "url">) => {
-      if (settled) {
-        return;
+    const disableDeviceIdentity = (() => {
+      try {
+        const hostname = new URL(opts.url).hostname;
+        // Local authenticated probes should stay device-bound so read/detail RPCs
+        // are not scope-limited by the shared-auth scope stripping hardening.
+        return isLoopbackHost(hostname) && !(auth?.token || auth?.password);
+      } catch {
+        return false;
       }
-      settled = true;
-      clearTimeout(timer);
-      client.stop();
-      resolve({ url: opts.url, ...result });
-    };
+    })();
 
-    const client = new GatewayClient({
-      url: opts.url,
-      token: opts.auth?.token,
-      password: opts.auth?.password,
-      scopes: [READ_SCOPE],
-      clientName: GATEWAY_CLIENT_NAMES.CLI,
-      clientVersion: "dev",
-      mode: GATEWAY_CLIENT_MODES.PROBE,
-      instanceId,
-      deviceIdentity: disableDeviceIdentity ? null : undefined,
-      onConnectError: (err) => {
-        connectError = formatErrorMessage(err);
-      },
-      onClose: (code, reason) => {
-        close = { code, reason };
-      },
-      onHelloOk: async () => {
-        connectLatencyMs = Date.now() - startedAt;
-        if (detailLevel === "none") {
-          settle({
-            ok: true,
-            connectLatencyMs,
-            error: null,
-            close,
-            health: null,
-            status: null,
-            presence: null,
-            configSnapshot: null,
-          });
+    return await new Promise<GatewayProbeResult>((resolve) => {
+      let settled = false;
+      const settle = (result: Omit<GatewayProbeResult, "url">) => {
+        if (settled) {
           return;
         }
-        try {
-          if (detailLevel === "presence") {
-            const presence = await client.request("system-presence");
+        settled = true;
+        clearTimeout(timer);
+        client.stop();
+        resolve({ url: opts.url, ...result });
+      };
+
+      const client = new GatewayClient({
+        url: opts.url,
+        token: auth?.token,
+        password: auth?.password,
+        scopes: [READ_SCOPE],
+        clientName: GATEWAY_CLIENT_NAMES.CLI,
+        clientVersion: "dev",
+        mode: GATEWAY_CLIENT_MODES.PROBE,
+        instanceId,
+        deviceIdentity: disableDeviceIdentity ? null : undefined,
+        onConnectError: (err) => {
+          connectError = formatErrorMessage(err);
+        },
+        onClose: (code, reason) => {
+          close = { code, reason };
+        },
+        onHelloOk: async () => {
+          connectLatencyMs = Date.now() - startedAt;
+          if (detailLevel === "none") {
             settle({
               ok: true,
               connectLatencyMs,
@@ -108,58 +112,80 @@ export async function probeGateway(opts: {
               close,
               health: null,
               status: null,
-              presence: Array.isArray(presence) ? (presence as SystemPresence[]) : null,
+              presence: null,
               configSnapshot: null,
             });
             return;
           }
-          const [health, status, presence, configSnapshot] = await Promise.all([
-            client.request("health"),
-            client.request("status"),
-            client.request("system-presence"),
-            client.request("config.get", {}),
-          ]);
-          settle({
-            ok: true,
-            connectLatencyMs,
-            error: null,
-            close,
-            health,
-            status,
-            presence: Array.isArray(presence) ? (presence as SystemPresence[]) : null,
-            configSnapshot,
-          });
-        } catch (err) {
+          try {
+            if (detailLevel === "presence") {
+              const presence = await client.request("system-presence");
+              settle({
+                ok: true,
+                connectLatencyMs,
+                error: null,
+                close,
+                health: null,
+                status: null,
+                presence: Array.isArray(presence) ? (presence as SystemPresence[]) : null,
+                configSnapshot: null,
+              });
+              return;
+            }
+            const [health, status, presence, configSnapshot] = await Promise.all([
+              client.request("health"),
+              client.request("status"),
+              client.request("system-presence"),
+              client.request("config.get", {}),
+            ]);
+            settle({
+              ok: true,
+              connectLatencyMs,
+              error: null,
+              close,
+              health,
+              status,
+              presence: Array.isArray(presence) ? (presence as SystemPresence[]) : null,
+              configSnapshot,
+            });
+          } catch (err) {
+            settle({
+              ok: false,
+              connectLatencyMs,
+              error: formatErrorMessage(err),
+              close,
+              health: null,
+              status: null,
+              presence: null,
+              configSnapshot: null,
+            });
+          }
+        },
+      });
+
+      const timer = setTimeout(
+        () => {
           settle({
             ok: false,
             connectLatencyMs,
-            error: formatErrorMessage(err),
+            error: connectError ? `connect failed: ${connectError}` : "timeout",
             close,
             health: null,
             status: null,
             presence: null,
             configSnapshot: null,
           });
-        }
-      },
+        },
+        Math.max(250, opts.timeoutMs),
+      );
+
+      client.start();
     });
+  };
 
-    const timer = setTimeout(
-      () => {
-        settle({
-          ok: false,
-          connectLatencyMs,
-          error: connectError ? `connect failed: ${connectError}` : "timeout",
-          close,
-          health: null,
-          status: null,
-          presence: null,
-          configSnapshot: null,
-        });
-      },
-      Math.max(250, opts.timeoutMs),
-    );
-
-    client.start();
-  });
+  const first = await attemptProbe(opts.auth);
+  if (!isLocalSharedAuthScopeFailure({ url: opts.url, auth: opts.auth, result: first })) {
+    return first;
+  }
+  return await attemptProbe(undefined);
 }
