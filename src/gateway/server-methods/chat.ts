@@ -983,12 +983,18 @@ export const chatHandlers: GatewayRequestHandlers = {
       sessionId && storePath ? readSessionMessages(sessionId, storePath, entry?.sessionFile) : [];
 
     // Pagination: filter messages before the cursor
+    // Use <= to avoid gaps when multiple messages have the same timestamp
+    // Preserve messages without timestamps (they go to the end, not dropped)
     if (before) {
       const beforeTs = parseInt(before, 10);
       if (!isNaN(beforeTs)) {
         rawMessages = (rawMessages as Array<{ timestamp?: number }>).filter((msg) => {
           const ts = msg.timestamp;
-          return ts && ts < beforeTs;
+          // Keep messages without timestamps - they're always included
+          if (ts === undefined || ts === null) {
+            return true;
+          }
+          return ts <= beforeTs;
         });
       }
     }

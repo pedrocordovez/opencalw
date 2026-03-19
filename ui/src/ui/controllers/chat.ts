@@ -73,6 +73,8 @@ export async function loadChatHistory(state: ChatState, before?: string) {
   }
   state.chatLoading = true;
   state.lastError = null;
+  // Capture session key at request time to detect session switches
+  const requestSessionKey = state.sessionKey;
   try {
     const res = await state.client.request<{
       messages?: Array<unknown>;
@@ -84,6 +86,11 @@ export async function loadChatHistory(state: ChatState, before?: string) {
       limit: 200,
       before,
     });
+
+    // Drop stale response if session changed during request
+    if (state.sessionKey !== requestSessionKey) {
+      return;
+    }
 
     const messages = Array.isArray(res.messages) ? res.messages : [];
     const filtered = messages.filter((message) => !isAssistantSilentReply(message));
@@ -106,12 +113,18 @@ export async function loadChatHistory(state: ChatState, before?: string) {
     state.chatStream = null;
     state.chatStreamStartedAt = null;
   } catch (err) {
-    state.lastError = String(err);
-    // Clear pagination state on error to avoid stale cursor
-    state.chatHistoryCursor = null;
-    state.chatHistoryHasMore = false;
+    // Only update error state if still on same session
+    if (state.sessionKey === requestSessionKey) {
+      state.lastError = String(err);
+      // Clear pagination state on error to avoid stale cursor
+      state.chatHistoryCursor = null;
+      state.chatHistoryHasMore = false;
+    }
   } finally {
-    state.chatLoading = false;
+    // Only clear loading if still on same session
+    if (state.sessionKey === requestSessionKey) {
+      state.chatLoading = false;
+    }
   }
 }
 

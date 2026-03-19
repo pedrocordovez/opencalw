@@ -1348,7 +1348,7 @@ export function renderChat(props: ChatProps) {
   `;
 }
 
-const CHAT_HISTORY_RENDER_LIMIT = 2000;
+export const CHAT_HISTORY_RENDER_LIMIT = 2000;
 
 function groupMessages(items: ChatItem[]): Array<ChatItem | MessageGroup> {
   const result: Array<ChatItem | MessageGroup> = [];
@@ -1403,8 +1403,10 @@ function buildChatItems(props: ChatProps): Array<ChatItem | MessageGroup> {
   const tools = Array.isArray(props.toolMessages) ? props.toolMessages : [];
   const renderOffset =
     typeof props.historyRenderOffset === "number" ? props.historyRenderOffset : 0;
-  const effectiveLimit = CHAT_HISTORY_RENDER_LIMIT + renderOffset;
-  const historyStart = Math.max(0, history.length - effectiveLimit);
+  // When renderOffset > 0, we've prepended older messages and want to show them.
+  // Adjust historyStart to reveal the prepended content.
+  const historyStart = Math.max(0, history.length - CHAT_HISTORY_RENDER_LIMIT - renderOffset);
+  const effectiveLimit = history.length - historyStart;
   if (historyStart > 0) {
     items.push({
       kind: "message",
