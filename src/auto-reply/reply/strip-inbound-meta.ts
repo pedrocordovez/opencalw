@@ -184,7 +184,16 @@ export function stripInboundMetadata(text: string): string {
     result.push(line);
   }
 
-  return result.join("\n").replace(/^\n+/, "").replace(/\n+$/, "");
+  return stripUserMessageSeparator(result.join("\n").replace(/^\n+/, "").replace(/\n+$/, ""));
+}
+
+/**
+ * Removes the `---\n**User Message:**` separator injected between metadata and
+ * user content.  Called after metadata blocks have already been stripped so the
+ * separator (if any) is now a leading artefact in the remaining text.
+ */
+function stripUserMessageSeparator(text: string): string {
+  return text.replace(/^[\t ]*---[\t ]*\n[\t ]*\*\*User Message:\*\*[\t ]*\n?/, "");
 }
 
 export function stripLeadingInboundMetadata(text: string): string {
@@ -232,7 +241,7 @@ export function stripLeadingInboundMetadata(text: string): string {
   }
 
   const strippedRemainder = stripTrailingUntrustedContextSuffix(lines.slice(index));
-  return strippedRemainder.join("\n");
+  return stripUserMessageSeparator(strippedRemainder.join("\n"));
 }
 
 export function extractInboundSenderLabel(text: string): string | null {

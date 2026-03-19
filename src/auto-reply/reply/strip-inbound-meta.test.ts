@@ -146,6 +146,28 @@ Hello`;
   });
 });
 
+describe("user-message separator stripping", () => {
+  it("strips separator after metadata removal", () => {
+    const input = `${CONV_BLOCK}\n\n---\n**User Message:**\nHello world`;
+    expect(stripInboundMetadata(input)).toBe("Hello world");
+  });
+
+  it("strips separator with multiple metadata blocks", () => {
+    const input = `${CONV_BLOCK}\n\n${SENDER_BLOCK}\n\n---\n**User Message:**\nHello world`;
+    expect(stripInboundMetadata(input)).toBe("Hello world");
+  });
+
+  it("preserves separator when no metadata blocks are present", () => {
+    const input = `---\n**User Message:**\nHello world`;
+    expect(stripInboundMetadata(input)).toBe(input);
+  });
+
+  it("preserves user content starting with --- when it is not the separator", () => {
+    const input = `${CONV_BLOCK}\n\n---\nSome regular content`;
+    expect(stripInboundMetadata(input)).toBe("---\nSome regular content");
+  });
+});
+
 describe("extractInboundSenderLabel", () => {
   it("returns the sender label block when present", () => {
     const input = `${CONV_BLOCK}\n\n${SENDER_BLOCK}\n\nHello from user`;
