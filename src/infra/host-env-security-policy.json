@@ -37,13 +37,7 @@
     "LD_AUDIT",
     "LD_PRELOAD",
     "LD_LIBRARY_PATH",
-    "EDITOR",
-    "VISUAL",
-    "PAGER",
-    "BROWSER",
     "PROMPT_COMMAND",
-    "SDKMAN_DIR",
-    "NVM_DIR",
     "GOPATH",
     "CARGO_HOME"
   ],
@@ -73,7 +67,10 @@
     "OPENSSL_ENGINES",
     "PYTHONSTARTUP",
     "WGETRC",
-    "CURL_HOME"
+    "CURL_HOME",
+    "BROWSER",
+    "SDKMAN_DIR",
+    "NVM_DIR"
   ],
   "blockedOverridePrefixes": ["GIT_CONFIG_", "NPM_CONFIG_"],
   "blockedPrefixes": ["DYLD_", "LD_", "BASH_FUNC_", "OPENCLAW_"]

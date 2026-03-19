@@ -43,13 +43,7 @@ enum HostEnvSecurityPolicy {
         "LD_AUDIT",
         "LD_PRELOAD",
         "LD_LIBRARY_PATH",
-        "EDITOR",
-        "VISUAL",
-        "PAGER",
-        "BROWSER",
         "PROMPT_COMMAND",
-        "SDKMAN_DIR",
-        "NVM_DIR",
         "GOPATH",
         "CARGO_HOME"
     ]
@@ -80,7 +74,10 @@ enum HostEnvSecurityPolicy {
         "OPENSSL_ENGINES",
         "PYTHONSTARTUP",
         "WGETRC",
-        "CURL_HOME"
+        "CURL_HOME",
+        "BROWSER",
+        "SDKMAN_DIR",
+        "NVM_DIR"
     ]
 
     static let blockedOverridePrefixes: [String] = [
