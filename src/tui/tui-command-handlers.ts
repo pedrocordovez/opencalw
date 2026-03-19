@@ -467,7 +467,9 @@ export function createCommandHandlers(context: CommandHandlerContext) {
           await setSession(uniqueKey);
           // Notify the gateway so hooks (command:new, session-memory, etc.)
           // fire for the newly created session (#49918).
-          await client.resetSession(uniqueKey, "new");
+          // Use state.currentSessionKey (resolved by setSession) to match the
+          // agent-scoped key the gateway expects — same pattern as /reset.
+          await client.resetSession(state.currentSessionKey, "new");
           chatLog.addSystem(`new session: ${uniqueKey}`);
         } catch (err) {
           chatLog.addSystem(`new session failed: ${sanitizeRenderableText(String(err))}`);
