@@ -900,7 +900,7 @@ export function renderChat(props: ChatProps) {
       }
       ${isEmpty && !vs.searchOpen ? renderWelcomeState(props) : nothing}
       ${
-        props.historyHasMore && !props.loading
+        props.historyHasMore && !props.loading && !props.stream
           ? html`
               <div class="chat-load-more">
                 <button

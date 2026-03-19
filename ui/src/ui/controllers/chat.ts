@@ -106,6 +106,9 @@ export async function loadChatHistory(state: ChatState, before?: string) {
     state.chatStreamStartedAt = null;
   } catch (err) {
     state.lastError = String(err);
+    // Clear pagination state on error to avoid stale cursor
+    state.chatHistoryCursor = null;
+    state.chatHistoryHasMore = false;
   } finally {
     state.chatLoading = false;
   }
