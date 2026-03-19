@@ -56,7 +56,10 @@ export async function probeGateway(opts: {
   detailLevel?: "none" | "presence" | "full";
 }): Promise<GatewayProbeResult> {
   const detailLevel = opts.includeDetails === false ? "none" : (opts.detailLevel ?? "full");
-  const attemptProbe = async (auth?: GatewayProbeAuth): Promise<GatewayProbeResult> => {
+  const attemptProbe = async (
+    auth?: GatewayProbeAuth,
+    attemptOpts?: { forceDeviceIdentity?: boolean },
+  ): Promise<GatewayProbeResult> => {
     const startedAt = Date.now();
     const instanceId = randomUUID();
     let connectLatencyMs: number | null = null;
@@ -68,7 +71,11 @@ export async function probeGateway(opts: {
         const hostname = new URL(opts.url).hostname;
         // Local authenticated probes should stay device-bound so read/detail RPCs
         // are not scope-limited by the shared-auth scope stripping hardening.
-        return isLoopbackHost(hostname) && !(auth?.token || auth?.password);
+        return (
+          isLoopbackHost(hostname) &&
+          !(auth?.token || auth?.password) &&
+          attemptOpts?.forceDeviceIdentity !== true
+        );
       } catch {
         return false;
       }
@@ -187,5 +194,5 @@ export async function probeGateway(opts: {
   if (!isLocalSharedAuthScopeFailure({ url: opts.url, auth: opts.auth, result: first })) {
     return first;
   }
-  return await attemptProbe(undefined);
+  return await attemptProbe(undefined, { forceDeviceIdentity: true });
 }

@@ -81,6 +81,7 @@ describe("probeGateway", () => {
     expect(gatewayClientState.options).toHaveLength(2);
     expect(gatewayClientState.options[0]?.token).toBe("secret");
     expect(gatewayClientState.options[1]?.token).toBeUndefined();
+    expect(gatewayClientState.options[1]?.deviceIdentity).toBeUndefined();
     expect(result.ok).toBe(true);
   });
 
