@@ -1,42 +1,82 @@
-import { emptyPluginConfigSchema, type OpenClawPluginApi } from "openclaw/plugin-sdk/core";
-import { buildMoonshotProvider } from "../../src/agents/models-config.providers.static.js";
+import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
+import { createProviderApiKeyAuthMethod } from "openclaw/plugin-sdk/provider-auth";
+import { buildSingleProviderApiKeyCatalog } from "openclaw/plugin-sdk/provider-catalog";
 import {
   createMoonshotThinkingWrapper,
   resolveMoonshotThinkingType,
-} from "../../src/agents/pi-embedded-runner/moonshot-stream-wrappers.js";
+} from "openclaw/plugin-sdk/provider-stream";
+import { moonshotMediaUnderstandingProvider } from "./media-understanding-provider.js";
+import {
+  applyMoonshotConfig,
+  applyMoonshotConfigCn,
+  MOONSHOT_DEFAULT_MODEL_REF,
+} from "./onboard.js";
+import { buildMoonshotProvider } from "./provider-catalog.js";
+import { createKimiWebSearchProvider } from "./src/kimi-web-search-provider.js";
 
 const PROVIDER_ID = "moonshot";
 
-const moonshotPlugin = {
+export default definePluginEntry({
   id: PROVIDER_ID,
   name: "Moonshot Provider",
   description: "Bundled Moonshot provider plugin",
-  configSchema: emptyPluginConfigSchema(),
-  register(api: OpenClawPluginApi) {
+  register(api) {
     api.registerProvider({
       id: PROVIDER_ID,
       label: "Moonshot",
       docsPath: "/providers/moonshot",
       envVars: ["MOONSHOT_API_KEY"],
-      auth: [],
+      auth: [
+        createProviderApiKeyAuthMethod({
+          providerId: PROVIDER_ID,
+          methodId: "api-key",
+          label: "Kimi API key (.ai)",
+          hint: "Kimi K2.5 + Kimi",
+          optionKey: "moonshotApiKey",
+          flagName: "--moonshot-api-key",
+          envVar: "MOONSHOT_API_KEY",
+          promptMessage: "Enter Moonshot API key",
+          defaultModel: MOONSHOT_DEFAULT_MODEL_REF,
+          expectedProviders: ["moonshot"],
+          applyConfig: (cfg) => applyMoonshotConfig(cfg),
+          wizard: {
+            choiceId: "moonshot-api-key",
+            choiceLabel: "Kimi API key (.ai)",
+            groupId: "moonshot",
+            groupLabel: "Moonshot AI (Kimi K2.5)",
+            groupHint: "Kimi K2.5 + Kimi",
+          },
+        }),
+        createProviderApiKeyAuthMethod({
+          providerId: PROVIDER_ID,
+          methodId: "api-key-cn",
+          label: "Kimi API key (.cn)",
+          hint: "Kimi K2.5 + Kimi",
+          optionKey: "moonshotApiKey",
+          flagName: "--moonshot-api-key",
+          envVar: "MOONSHOT_API_KEY",
+          promptMessage: "Enter Moonshot API key (.cn)",
+          defaultModel: MOONSHOT_DEFAULT_MODEL_REF,
+          expectedProviders: ["moonshot"],
+          applyConfig: (cfg) => applyMoonshotConfigCn(cfg),
+          wizard: {
+            choiceId: "moonshot-api-key-cn",
+            choiceLabel: "Kimi API key (.cn)",
+            groupId: "moonshot",
+            groupLabel: "Moonshot AI (Kimi K2.5)",
+            groupHint: "Kimi K2.5 + Kimi",
+          },
+        }),
+      ],
       catalog: {
         order: "simple",
-        run: async (ctx) => {
-          const apiKey = ctx.resolveProviderApiKey(PROVIDER_ID).apiKey;
-          if (!apiKey) {
-            return null;
-          }
-          const explicitProvider = ctx.config.models?.providers?.[PROVIDER_ID];
-          const explicitBaseUrl =
-            typeof explicitProvider?.baseUrl === "string" ? explicitProvider.baseUrl.trim() : "";
-          return {
-            provider: {
-              ...buildMoonshotProvider(),
-              ...(explicitBaseUrl ? { baseUrl: explicitBaseUrl } : {}),
-              apiKey,
-            },
-          };
-        },
+        run: (ctx) =>
+          buildSingleProviderApiKeyCatalog({
+            ctx,
+            providerId: PROVIDER_ID,
+            buildProvider: buildMoonshotProvider,
+            allowExplicitBaseUrl: true,
+          }),
       },
       wrapStreamFn: (ctx) => {
         const thinkingType = resolveMoonshotThinkingType({
@@ -46,7 +86,7 @@ const moonshotPlugin = {
         return createMoonshotThinkingWrapper(ctx.streamFn, thinkingType);
       },
     });
+    api.registerMediaUnderstandingProvider(moonshotMediaUnderstandingProvider);
+    api.registerWebSearchProvider(createKimiWebSearchProvider());
   },
-};
-
-export default moonshotPlugin;
+});
