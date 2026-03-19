@@ -95,12 +95,14 @@ describe("probeGateway", () => {
       url: "ws://127.0.0.1:18789",
       auth: { token: "secret" },
       timeoutMs: 1_000,
+      allowLocalDeviceAuthRetry: true,
     });
 
     expect(gatewayClientState.options).toHaveLength(2);
     expect(gatewayClientState.options[0]?.token).toBe("secret");
     expect(gatewayClientState.options[1]?.token).toBeUndefined();
     expect(gatewayClientState.options[1]?.deviceIdentity).toBeUndefined();
+    expect(gatewayClientState.options[1]?.clearDeviceAuthTokenOnMismatch).toBe(false);
     expect(result.ok).toBe(true);
   });
 
@@ -121,6 +123,7 @@ describe("probeGateway", () => {
       url: "ws://127.0.0.1:18789",
       auth: { token: "secret" },
       timeoutMs: 1_000,
+      allowLocalDeviceAuthRetry: true,
     });
 
     expect(gatewayClientState.options).toHaveLength(2);
@@ -166,6 +169,7 @@ describe("probeGateway", () => {
         url: "ws://127.0.0.1:18789",
         auth: { token: "secret" },
         timeoutMs: 500,
+        allowLocalDeviceAuthRetry: true,
       }).finally(() => {
         settled = true;
       });

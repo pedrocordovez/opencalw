@@ -35,7 +35,7 @@ function isLocalSharedAuthScopeFailure(opts: {
   result: GatewayProbeResult;
   allowLocalDeviceAuthRetry?: boolean;
 }): boolean {
-  if (opts.allowLocalDeviceAuthRetry === false) {
+  if (opts.allowLocalDeviceAuthRetry !== true) {
     return false;
   }
   if (!opts.auth?.token && !opts.auth?.password) {
@@ -64,7 +64,10 @@ export async function probeGateway(opts: {
   const deadlineAt = Date.now() + Math.max(250, opts.timeoutMs);
   const attemptProbe = async (
     auth?: GatewayProbeAuth,
-    attemptOpts?: { forceDeviceIdentity?: boolean },
+    attemptOpts?: {
+      forceDeviceIdentity?: boolean;
+      clearDeviceAuthTokenOnMismatch?: boolean;
+    },
   ): Promise<GatewayProbeResult> => {
     const startedAt = Date.now();
     const instanceId = randomUUID();
@@ -110,6 +113,7 @@ export async function probeGateway(opts: {
         mode: GATEWAY_CLIENT_MODES.PROBE,
         instanceId,
         deviceIdentity: disableDeviceIdentity ? null : undefined,
+        clearDeviceAuthTokenOnMismatch: attemptOpts?.clearDeviceAuthTokenOnMismatch,
         onConnectError: (err) => {
           connectError = formatErrorMessage(err);
         },
@@ -205,6 +209,9 @@ export async function probeGateway(opts: {
   ) {
     return first;
   }
-  const retry = await attemptProbe(undefined, { forceDeviceIdentity: true });
+  const retry = await attemptProbe(undefined, {
+    forceDeviceIdentity: true,
+    clearDeviceAuthTokenOnMismatch: false,
+  });
   return retry.ok ? retry : first;
 }
