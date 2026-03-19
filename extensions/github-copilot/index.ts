@@ -8,7 +8,7 @@ import {
 import { coerceSecretRef } from "openclaw/plugin-sdk/provider-auth";
 import { githubCopilotLoginCommand } from "openclaw/plugin-sdk/provider-auth-login";
 import { normalizeModelCompat } from "openclaw/plugin-sdk/provider-models";
-import { DEFAULT_COPILOT_API_BASE_URL, resolveCopilotApiToken } from "./token.js";
+import { DEFAULT_COPILOT_API_BASE_URL, SDK_MANAGED_TOKEN, resolveCopilotApiToken } from "./token.js";
 import { fetchCopilotUsage } from "./usage.js";
 
 const PROVIDER_ID = "github-copilot";
@@ -148,6 +148,14 @@ export default definePluginEntry({
           });
           if (!hasProfile && !githubToken) {
             return null;
+          }
+          if (githubToken === SDK_MANAGED_TOKEN) {
+            return {
+              provider: {
+                baseUrl: DEFAULT_COPILOT_API_BASE_URL,
+                models: [],
+              },
+            };
           }
           let baseUrl = DEFAULT_COPILOT_API_BASE_URL;
           if (githubToken) {
