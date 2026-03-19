@@ -33,7 +33,11 @@ function isLocalSharedAuthScopeFailure(opts: {
   url: string;
   auth?: GatewayProbeAuth;
   result: GatewayProbeResult;
+  allowLocalDeviceAuthRetry?: boolean;
 }): boolean {
+  if (opts.allowLocalDeviceAuthRetry === false) {
+    return false;
+  }
   if (!opts.auth?.token && !opts.auth?.password) {
     return false;
   }
@@ -54,8 +58,10 @@ export async function probeGateway(opts: {
   timeoutMs: number;
   includeDetails?: boolean;
   detailLevel?: "none" | "presence" | "full";
+  allowLocalDeviceAuthRetry?: boolean;
 }): Promise<GatewayProbeResult> {
   const detailLevel = opts.includeDetails === false ? "none" : (opts.detailLevel ?? "full");
+  const deadlineAt = Date.now() + Math.max(250, opts.timeoutMs);
   const attemptProbe = async (
     auth?: GatewayProbeAuth,
     attemptOpts?: { forceDeviceIdentity?: boolean },
@@ -82,6 +88,7 @@ export async function probeGateway(opts: {
     })();
 
     return await new Promise<GatewayProbeResult>((resolve) => {
+      const remainingBudgetMs = Math.max(1, deadlineAt - Date.now());
       let settled = false;
       const settle = (result: Omit<GatewayProbeResult, "url">) => {
         if (settled) {
@@ -170,29 +177,34 @@ export async function probeGateway(opts: {
         },
       });
 
-      const timer = setTimeout(
-        () => {
-          settle({
-            ok: false,
-            connectLatencyMs,
-            error: connectError ? `connect failed: ${connectError}` : "timeout",
-            close,
-            health: null,
-            status: null,
-            presence: null,
-            configSnapshot: null,
-          });
-        },
-        Math.max(250, opts.timeoutMs),
-      );
+      const timer = setTimeout(() => {
+        settle({
+          ok: false,
+          connectLatencyMs,
+          error: connectError ? `connect failed: ${connectError}` : "timeout",
+          close,
+          health: null,
+          status: null,
+          presence: null,
+          configSnapshot: null,
+        });
+      }, remainingBudgetMs);
 
       client.start();
     });
   };
 
   const first = await attemptProbe(opts.auth);
-  if (!isLocalSharedAuthScopeFailure({ url: opts.url, auth: opts.auth, result: first })) {
+  if (
+    !isLocalSharedAuthScopeFailure({
+      url: opts.url,
+      auth: opts.auth,
+      result: first,
+      allowLocalDeviceAuthRetry: opts.allowLocalDeviceAuthRetry,
+    })
+  ) {
     return first;
   }
-  return await attemptProbe(undefined, { forceDeviceIdentity: true });
+  const retry = await attemptProbe(undefined, { forceDeviceIdentity: true });
+  return retry.ok ? retry : first;
 }

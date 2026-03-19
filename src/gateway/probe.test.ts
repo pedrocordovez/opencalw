@@ -18,14 +18,26 @@ class MockGatewayClient {
   }
 
   start(): void {
-    void Promise.resolve()
-      .then(async () => {
-        const onHelloOk = this.opts.onHelloOk;
-        if (typeof onHelloOk === "function") {
+    const onHelloOk = this.opts.onHelloOk;
+    if (typeof onHelloOk !== "function" || this.plan.skipHelloOk === true) {
+      return;
+    }
+    const helloDelayMs =
+      typeof this.plan.helloDelayMs === "number" && Number.isFinite(this.plan.helloDelayMs)
+        ? Math.max(0, this.plan.helloDelayMs)
+        : 0;
+    const runHelloOk = () => {
+      void Promise.resolve()
+        .then(async () => {
           await onHelloOk();
-        }
-      })
-      .catch(() => {});
+        })
+        .catch(() => {});
+    };
+    if (helloDelayMs > 0) {
+      setTimeout(runHelloOk, helloDelayMs);
+      return;
+    }
+    runHelloOk();
   }
 
   stop(): void {}
@@ -36,6 +48,13 @@ class MockGatewayClient {
       (this.plan.requests as Record<string, { error?: string; result?: unknown }> | undefined) ??
       {};
     const planned = requests[method];
+    if (
+      typeof planned?.delayMs === "number" &&
+      Number.isFinite(planned.delayMs) &&
+      planned.delayMs > 0
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, planned.delayMs));
+    }
     if (planned?.error) {
       throw new Error(planned.error);
     }
@@ -83,6 +102,83 @@ describe("probeGateway", () => {
     expect(gatewayClientState.options[1]?.token).toBeUndefined();
     expect(gatewayClientState.options[1]?.deviceIdentity).toBeUndefined();
     expect(result.ok).toBe(true);
+  });
+
+  it("keeps the original scope-limited result when the local retry still fails", async () => {
+    gatewayClientState.options.length = 0;
+    gatewayClientState.plans.splice(0, gatewayClientState.plans.length, {
+      requests: {
+        status: { error: "missing scope: operator.read" },
+      },
+    });
+    gatewayClientState.plans.push({
+      requests: {
+        health: { error: "pairing required" },
+      },
+    });
+
+    const result = await probeGateway({
+      url: "ws://127.0.0.1:18789",
+      auth: { token: "secret" },
+      timeoutMs: 1_000,
+    });
+
+    expect(gatewayClientState.options).toHaveLength(2);
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe("missing scope: operator.read");
+  });
+
+  it("can suppress local device-auth fallback for tunneled loopback targets", async () => {
+    gatewayClientState.options.length = 0;
+    gatewayClientState.plans.splice(0, gatewayClientState.plans.length, {
+      requests: {
+        status: { error: "missing scope: operator.read" },
+      },
+    });
+
+    const result = await probeGateway({
+      url: "ws://127.0.0.1:18789",
+      auth: { token: "secret" },
+      timeoutMs: 1_000,
+      allowLocalDeviceAuthRetry: false,
+    });
+
+    expect(gatewayClientState.options).toHaveLength(1);
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe("missing scope: operator.read");
+  });
+
+  it("keeps one timeout budget across the retry path", async () => {
+    vi.useFakeTimers();
+    try {
+      gatewayClientState.options.length = 0;
+      gatewayClientState.plans.splice(0, gatewayClientState.plans.length, {
+        requests: {
+          status: { error: "missing scope: operator.read", delayMs: 200 },
+        },
+      });
+      gatewayClientState.plans.push({
+        helloDelayMs: 400,
+      });
+
+      let settled = false;
+      const resultPromise = probeGateway({
+        url: "ws://127.0.0.1:18789",
+        auth: { token: "secret" },
+        timeoutMs: 500,
+      }).finally(() => {
+        settled = true;
+      });
+
+      await vi.advanceTimersByTimeAsync(500);
+
+      expect(settled).toBe(true);
+      const result = await resultPromise;
+      expect(result.ok).toBe(false);
+      expect(result.error).toBe("missing scope: operator.read");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("connects with operator.read scope", async () => {
