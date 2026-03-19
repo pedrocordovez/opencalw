@@ -430,10 +430,11 @@ export async function dispatchCronDelivery(
             run: runDelivery,
           })
         : await runDelivery();
-      // Only mark delivered when at least one payload reached the channel
-      // AND no partial failure occurred (all payloads succeeded).
+      // Only mark delivered when ALL payloads succeeded (no partial failure).
       delivered = deliveryResults.length > 0 && !hadPartialFailure;
-      if (delivered) {
+      // Always cache successful results to prevent replay duplicates,
+      // even when some payloads failed (partial failure).
+      if (deliveryResults.length > 0) {
         rememberCompletedDirectCronDelivery(deliveryIdempotencyKey, deliveryResults);
       }
       return null;
