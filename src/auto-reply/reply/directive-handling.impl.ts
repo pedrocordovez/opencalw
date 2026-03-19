@@ -321,9 +321,6 @@ export async function handleDirectiveOnly(
   if (directives.hasFastDirective && directives.fastMode !== undefined) {
     sessionEntry.fastMode = directives.fastMode;
   }
-  if (shouldDowngradeXHigh) {
-    sessionEntry.thinkingLevel = "high";
-  }
   if (directives.hasVerboseDirective && directives.verboseLevel) {
     applyVerboseOverride(sessionEntry, directives.verboseLevel);
   }
