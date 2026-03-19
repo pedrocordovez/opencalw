@@ -1,5 +1,6 @@
 import { html, nothing } from "lit";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
+import { handleCodeBlockCopyClick } from "../code-block-copy.ts";
 import { formatRelativeTimestamp } from "../format.ts";
 import { icons } from "../icons.ts";
 import { toSanitizedMarkdownHtml } from "../markdown.ts";
@@ -485,7 +486,10 @@ export function renderAgentFiles(params: {
                                   }}
                                 >${icons.x} Close</button>
                               </div>
-                              <div class="md-preview-dialog__body sidebar-markdown">
+                              <div
+                                class="md-preview-dialog__body sidebar-markdown"
+                                @click=${handleCodeBlockCopyClick}
+                              >
                                 ${unsafeHTML(toSanitizedMarkdownHtml(draft))}
                               </div>
                             </div>
