@@ -986,8 +986,8 @@ export const chatHandlers: GatewayRequestHandlers = {
     if (before) {
       const beforeTs = parseInt(before, 10);
       if (!isNaN(beforeTs)) {
-        rawMessages = rawMessages.filter((msg: { timestamp?: number }) => {
-          const ts = (msg as { timestamp?: number }).timestamp;
+        rawMessages = (rawMessages as Array<{ timestamp?: number }>).filter((msg) => {
+          const ts = msg.timestamp;
           return ts && ts < beforeTs;
         });
       }

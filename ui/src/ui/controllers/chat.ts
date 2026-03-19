@@ -44,6 +44,7 @@ export type ChatState = {
   lastError: string | null;
   chatHistoryCursor: string | null;
   chatHistoryHasMore: boolean;
+  chatHistoryRenderOffset: number;
 };
 
 export type ChatEventPayload = {
