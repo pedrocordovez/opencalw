@@ -19,7 +19,6 @@ const { resolveBundledPluginWebSearchProvidersMock } = vi.hoisted(() => ({
 vi.mock("../plugins/web-search-providers.js", () => ({
   resolveBundledPluginWebSearchProviders: resolveBundledPluginWebSearchProvidersMock,
   resolvePluginWebSearchProviders: resolvePluginWebSearchProvidersMock,
-  resolveBundledPluginWebSearchProviders: resolvePluginWebSearchProvidersMock,
 }));
 
 function asConfig(value: unknown): OpenClawConfig {
