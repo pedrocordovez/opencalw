@@ -528,7 +528,8 @@ export function recomputeNextRunsForMaintenance(
 export function nextWakeAtMs(state: CronServiceState) {
   const jobs = state.store?.jobs ?? [];
   let minEnabledNextRunAtMs: number | undefined;
-  let hasEnabledMissingNextRun = false;
+  let hasEnabledRepairableMissingNextRun = false;
+  const nowMs = state.deps.nowMs();
 
   for (const job of jobs) {
     if (!job.enabled) {
@@ -542,14 +543,27 @@ export function nextWakeAtMs(state: CronServiceState) {
           : Math.min(minEnabledNextRunAtMs, nextRunAtMs);
       continue;
     }
-    hasEnabledMissingNextRun = true;
+    // Only wake for missing nextRun values that can be repaired by recompute.
+    // Non-repairable malformed schedules (e.g. invalid every/at payloads)
+    // should not keep the scheduler in a perpetual 2s poll loop.
+    if ((job.state.scheduleErrorCount ?? 0) > 0) {
+      hasEnabledRepairableMissingNextRun = true;
+      continue;
+    }
+    try {
+      if (computeJobNextRunAtMs(job, nowMs) !== undefined) {
+        hasEnabledRepairableMissingNextRun = true;
+      }
+    } catch {
+      hasEnabledRepairableMissingNextRun = true;
+    }
   }
 
-  if (!hasEnabledMissingNextRun) {
+  if (!hasEnabledRepairableMissingNextRun) {
     return minEnabledNextRunAtMs;
   }
 
-  const wakeForMissingNextRunAtMs = state.deps.nowMs() + MISSING_NEXT_RUN_WAKE_MS;
+  const wakeForMissingNextRunAtMs = nowMs + MISSING_NEXT_RUN_WAKE_MS;
   return minEnabledNextRunAtMs === undefined
     ? wakeForMissingNextRunAtMs
     : Math.min(minEnabledNextRunAtMs, wakeForMissingNextRunAtMs);

@@ -1835,6 +1835,53 @@ describe("Cron issue regressions", () => {
     expect(nextWakeAtMs(state)).toBe(endedAt + 2_000);
   });
 
+  it("does not arm 2s wake for malformed every schedules with non-repairable missing nextRun", () => {
+    const nowMs = Date.parse("2026-03-02T12:20:00.000Z");
+    const job = createIsolatedRegressionJob({
+      id: "missing-nextrun-malformed-every",
+      name: "missing-nextrun-malformed-every",
+      scheduledAt: nowMs,
+      schedule: { kind: "every", everyMs: Number.NaN, anchorMs: nowMs - 60_000 },
+      payload: { kind: "agentTurn", message: "ping" },
+      state: {
+        nextRunAtMs: undefined,
+      },
+    });
+    const state = createRunningCronServiceState({
+      storePath: "/tmp/cron-missing-nextrun-malformed-every.json",
+      log: noopLogger as never,
+      nowMs: () => nowMs,
+      jobs: [job],
+    });
+
+    expect(nextWakeAtMs(state)).toBeUndefined();
+  });
+
+  it("does not arm 2s wake for exhausted one-shot jobs with missing nextRun", () => {
+    const nowMs = Date.parse("2026-03-02T12:22:00.000Z");
+    const atMs = nowMs - 60_000;
+    const job = createIsolatedRegressionJob({
+      id: "missing-nextrun-exhausted-at",
+      name: "missing-nextrun-exhausted-at",
+      scheduledAt: nowMs,
+      schedule: { kind: "at", at: new Date(atMs).toISOString() },
+      payload: { kind: "agentTurn", message: "ping" },
+      state: {
+        nextRunAtMs: undefined,
+        lastStatus: "ok",
+        lastRunAtMs: nowMs - 30_000,
+      },
+    });
+    const state = createRunningCronServiceState({
+      storePath: "/tmp/cron-missing-nextrun-exhausted-at.json",
+      log: noopLogger as never,
+      nowMs: () => nowMs,
+      jobs: [job],
+    });
+
+    expect(nextWakeAtMs(state)).toBeUndefined();
+  });
+
   it("force run preserves 'every' anchor while recording manual lastRunAtMs", () => {
     const nowMs = Date.now();
     const everyMs = 24 * 60 * 60 * 1_000;

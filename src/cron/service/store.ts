@@ -39,9 +39,6 @@ function shouldRepairColdLoadNextRun(params: { job: CronJob; nowMs: number }): b
   if (!job.enabled) {
     return false;
   }
-  if ((job.state.consecutiveErrors ?? 0) > 0) {
-    return false;
-  }
   if (typeof job.updatedAtMs !== "number" || !Number.isFinite(job.updatedAtMs)) {
     return false;
   }
@@ -49,13 +46,13 @@ function shouldRepairColdLoadNextRun(params: { job: CronJob; nowMs: number }): b
   if (typeof persistedNextRunAtMs !== "number" || !Number.isFinite(persistedNextRunAtMs)) {
     return false;
   }
-  // Cold-load repair is only for stale future schedules edited while the
-  // gateway was offline. Already-due timestamps should be preserved so they can
-  // execute on the next tick.
+  const normalizedUpdatedAtMs = Math.max(0, Math.floor(job.updatedAtMs));
+  // If a schedule edit happened after the persisted slot, the slot is stale
+  // even when it is already overdue at startup.
   if (persistedNextRunAtMs <= nowMs) {
-    return false;
+    return normalizedUpdatedAtMs > persistedNextRunAtMs;
   }
-  const computeBaseMs = Math.min(nowMs, Math.max(0, Math.floor(job.updatedAtMs)));
+  const computeBaseMs = Math.min(nowMs, normalizedUpdatedAtMs);
   return computeBaseMs < persistedNextRunAtMs;
 }
 
