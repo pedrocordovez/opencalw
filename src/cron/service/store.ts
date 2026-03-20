@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { normalizeStoredCronJobs } from "../store-migration.js";
 import { loadCronStore, saveCronStore } from "../store.js";
 import type { CronJob } from "../types.js";
-import { computeJobNextRunAtMs, recomputeNextRuns } from "./jobs.js";
+import { computeJobNextRunAtMs, recordScheduleComputeError, recomputeNextRuns } from "./jobs.js";
 import type { CronServiceState } from "./state.js";
 
 async function getFileMtimeMs(path: string): Promise<number | null> {
@@ -55,7 +55,19 @@ function repairNextRunsAfterExternalReload(params: {
       continue;
     }
 
-    const nextRunAtMs = job.enabled ? computeJobNextRunAtMs(job, now) : undefined;
+    let nextRunAtMs: number | undefined;
+    try {
+      nextRunAtMs = job.enabled ? computeJobNextRunAtMs(job, now) : undefined;
+      if (job.state.scheduleErrorCount !== undefined) {
+        job.state.scheduleErrorCount = undefined;
+        changed = true;
+      }
+    } catch (err) {
+      if (recordScheduleComputeError({ state, job, err })) {
+        changed = true;
+      }
+      continue;
+    }
     if (job.state.nextRunAtMs !== nextRunAtMs) {
       job.state.nextRunAtMs = nextRunAtMs;
       changed = true;
