@@ -154,6 +154,9 @@ export interface ContextEngine {
     tokenBudget?: number;
     /** Optional runtime-owned context for engines that need caller state. */
     runtimeContext?: ContextEngineRuntimeContext;
+    /** Current model identifier (e.g. "claude-opus-4", "gpt-4o", "qwen2.5-7b").
+     *  Allows context engine plugins to adapt formatting per model. */
+    model?: string;
   }): Promise<AssembleResult>;
 
   /**
