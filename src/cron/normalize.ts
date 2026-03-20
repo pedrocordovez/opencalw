@@ -65,8 +65,6 @@ function coerceSchedule(schedule: UnknownRecord) {
 
   if (normalizedExpr) {
     next.expr = normalizedExpr;
-  } else if ("expr" in next) {
-    delete next.expr;
   }
   if ("cron" in next) {
     delete next.cron;

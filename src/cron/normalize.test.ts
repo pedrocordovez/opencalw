@@ -452,6 +452,44 @@ describe("normalizeCronJobCreate", () => {
   });
 });
 
+describe("cron schedule coercion", () => {
+  it("preserves expr when explicitly set to empty string (regression test for issue #50942)", () => {
+    // Before fix: { kind: "cron", expr: "" } had expr silently deleted,
+    // causing "invalid cron schedule: expr is required" at runtime.
+    // After fix: expr field is preserved so validation gives a clear error.
+    const normalized = normalizeCronJobCreate({
+      name: "empty-expr",
+      enabled: true,
+      schedule: { kind: "cron", expr: "" },
+      sessionTarget: "main",
+      wakeMode: "next-heartbeat",
+      payload: { kind: "systemEvent", text: "tick" },
+    }) as unknown as Record<string, unknown>;
+
+    const schedule = normalized.schedule as Record<string, unknown>;
+    expect(schedule.kind).toBe("cron");
+    // expr field should be preserved (empty string) so validation throws clear error
+    expect("expr" in schedule).toBe(true);
+    expect(schedule.expr).toBe("");
+  });
+
+  it("does not infer expr from empty string when kind is cron", () => {
+    // { kind: "cron" } with no expr should not get an expr added
+    const normalized = normalizeCronJobCreate({
+      name: "no-expr",
+      enabled: true,
+      schedule: { kind: "cron" },
+      sessionTarget: "main",
+      wakeMode: "next-heartbeat",
+      payload: { kind: "systemEvent", text: "tick" },
+    }) as unknown as Record<string, unknown>;
+
+    const schedule = normalized.schedule as Record<string, unknown>;
+    expect(schedule.kind).toBe("cron");
+    expect("expr" in schedule).toBe(false);
+  });
+});
+
 describe("normalizeCronJobPatch", () => {
   it("infers agentTurn kind for model-only payload patches", () => {
     const normalized = normalizeCronJobPatch({
