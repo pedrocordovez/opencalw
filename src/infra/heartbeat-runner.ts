@@ -1151,15 +1151,19 @@ export function startHeartbeatRunner(opts: {
       }
       if (
         res.status === "skipped" &&
-        (res.reason === "requests-in-flight" ||
-          res.reason === "cron-in-progress" ||
-          res.reason === "lanes-busy")
+        (res.reason === "requests-in-flight" || res.reason === "cron-in-progress")
       ) {
-        // Do not advance the schedule — a lane is busy and the wake
+        // Do not advance the schedule — a global lane is busy and the wake
         // layer will retry shortly (DEFAULT_RETRY_MS = 1 s).  Calling
         // scheduleNext() here would register a 0 ms timer that races with
         // the wake layer's 1 s retry and wins, bypassing the cooldown.
         return res;
+      }
+      if (res.status === "skipped" && res.reason === "lanes-busy") {
+        // lanes-busy is per-agent (opt-in via skipWhenBusy), so do not
+        // short-circuit the entire scheduler — other agents may still
+        // need to run.  Skip this agent without advancing its schedule.
+        continue;
       }
       if (res.status !== "skipped" || res.reason !== "disabled") {
         advanceAgentSchedule(agent, now);
