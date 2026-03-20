@@ -638,13 +638,11 @@ describe("Legacy sessionKey compatibility", () => {
     expect(strictEngine.ingestCalls).toHaveLength(2);
     expect(strictEngine.ingestCalls[0]).toHaveProperty("sessionKey", "agent:main:test");
     expect(strictEngine.ingestCalls[1]).not.toHaveProperty("sessionKey");
-    expect(strictEngine.assembleCalls).toHaveLength(3);
-    expect(strictEngine.assembleCalls[0]).toHaveProperty("sessionKey", "agent:main:test");
+    expect(strictEngine.assembleCalls).toHaveLength(2);
+    expect(strictEngine.assembleCalls[0]).not.toHaveProperty("sessionKey");
     expect(strictEngine.assembleCalls[0]).toHaveProperty("runtimeContext", runtimeContext);
     expect(strictEngine.assembleCalls[1]).not.toHaveProperty("sessionKey");
-    expect(strictEngine.assembleCalls[1]).toHaveProperty("runtimeContext", runtimeContext);
-    expect(strictEngine.assembleCalls[2]).not.toHaveProperty("sessionKey");
-    expect(strictEngine.assembleCalls[2]).not.toHaveProperty("runtimeContext");
+    expect(strictEngine.assembleCalls[1]).not.toHaveProperty("runtimeContext");
   });
 
   it("does not retry non-compat runtime errors", async () => {

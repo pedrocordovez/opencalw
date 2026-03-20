@@ -244,7 +244,11 @@ function wrapContextEngineWithSessionKeyCompat(engine: ContextEngine): ContextEn
         if (isLegacy && knownLegacyFields.length > 0 && !hasUntestedCompatFields) {
           return method(withoutLegacyCompatFields(params, knownLegacyFields));
         }
-        return invokeWithLegacySessionKeyCompat(method, params, {
+        const retryParams =
+          isLegacy && knownLegacyFields.length > 0
+            ? withoutLegacyCompatFields(params, knownLegacyFields)
+            : params;
+        return invokeWithLegacySessionKeyCompat(method, retryParams, {
           onLegacyModeDetected: (detectedFields) => {
             isLegacy = true;
             for (const field of detectedFields) {

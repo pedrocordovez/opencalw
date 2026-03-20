@@ -1,5 +1,3 @@
-import type { SessionSystemPromptReport } from "../../config/sessions/types.js";
-
 export type EmbeddedAssembleRuntimeContext = {
   systemPromptChars?: number;
   systemPromptTokensEstimate?: number;
@@ -13,9 +11,16 @@ export type EmbeddedAssembleRuntimeContext = {
 };
 
 type AssembleRuntimePromptReport = {
-  systemPrompt?: Pick<SessionSystemPromptReport["systemPrompt"], "chars"> | null;
-  skills?: Pick<SessionSystemPromptReport["skills"], "promptChars"> | null;
-  tools?: Pick<SessionSystemPromptReport["tools"], "listChars" | "schemaChars"> | null;
+  systemPrompt?: {
+    chars?: number;
+  } | null;
+  skills?: {
+    promptChars?: number;
+  } | null;
+  tools?: {
+    listChars?: number;
+    schemaChars?: number;
+  } | null;
 };
 
 function normalizeChars(value: unknown): number {
