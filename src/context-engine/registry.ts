@@ -236,10 +236,12 @@ function wrapContextEngineWithSessionKeyCompat(engine: ContextEngine): ContextEn
 
       return (params: SessionKeyCompatParams) => {
         const method = value.bind(target) as (params: SessionKeyCompatParams) => unknown;
-        const knownLegacyFields = getOwnLegacyCompatFields(params).filter((field) =>
-          legacyFields.has(field),
+        const compatFieldsInParams = getOwnLegacyCompatFields(params);
+        const knownLegacyFields = compatFieldsInParams.filter((field) => legacyFields.has(field));
+        const hasUntestedCompatFields = compatFieldsInParams.some(
+          (field) => !legacyFields.has(field),
         );
-        if (isLegacy && knownLegacyFields.length > 0) {
+        if (isLegacy && knownLegacyFields.length > 0 && !hasUntestedCompatFields) {
           return method(withoutLegacyCompatFields(params, knownLegacyFields));
         }
         return invokeWithLegacySessionKeyCompat(method, params, {

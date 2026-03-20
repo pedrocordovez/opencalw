@@ -1721,6 +1721,13 @@ export async function runEmbeddedAttempt(
     const heartbeatPrompt = isDefaultAgent
       ? resolveHeartbeatPrompt(params.config?.agents?.defaults?.heartbeat?.prompt)
       : undefined;
+    const promptWithBootstrapWarning = prependBootstrapPromptWarning(
+      params.prompt,
+      bootstrapPromptWarning.lines,
+      {
+        preserveExactPrompt: heartbeatPrompt,
+      },
+    );
 
     const appendPrompt = buildEmbeddedSystemPrompt({
       workspaceDir: effectiveWorkspace,
@@ -2186,7 +2193,7 @@ export async function runEmbeddedAttempt(
               messages: activeSession.messages,
               tokenBudget: params.contextTokenBudget,
               runtimeContext: buildAssembleRuntimeContext({
-                prompt: params.prompt,
+                prompt: promptWithBootstrapWarning,
                 systemPromptText,
                 systemPromptReport,
               }),
@@ -2437,13 +2444,7 @@ export async function runEmbeddedAttempt(
 
         // Run before_prompt_build hooks to allow plugins to inject prompt context.
         // Legacy compatibility: before_agent_start is also checked for context fields.
-        let effectivePrompt = prependBootstrapPromptWarning(
-          params.prompt,
-          bootstrapPromptWarning.lines,
-          {
-            preserveExactPrompt: heartbeatPrompt,
-          },
-        );
+        let effectivePrompt = promptWithBootstrapWarning;
         const hookCtx = {
           agentId: hookAgentId,
           sessionKey: params.sessionKey,
