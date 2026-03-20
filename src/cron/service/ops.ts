@@ -99,8 +99,8 @@ function mergeManualRunSnapshotAfterReload(params: {
   if (externalScheduleOrEnabledChanged) {
     reloaded.enabled = preservedEnabled;
     reloaded.state.nextRunAtMs = preservedNextRunAtMs;
+    reloaded.state.scheduleErrorCount = preservedScheduleErrorCount;
     if (preservedScheduleErrorCount !== undefined) {
-      reloaded.state.scheduleErrorCount = preservedScheduleErrorCount;
       reloaded.state.lastError = preservedScheduleErrorText;
     }
   } else {
