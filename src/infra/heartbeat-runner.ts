@@ -551,9 +551,25 @@ export async function runHeartbeatOnce(opts: {
     return { status: "skipped", reason: "quiet-hours" };
   }
 
-  const queueSize = (opts.deps?.getQueueSize ?? getQueueSize)(CommandLane.Main);
-  if (queueSize > 0) {
+  const resolvedGetQueueSize = opts.deps?.getQueueSize ?? getQueueSize;
+  const mainQueueSize = resolvedGetQueueSize(CommandLane.Main);
+  if (mainQueueSize > 0) {
     return { status: "skipped", reason: "requests-in-flight" };
+  }
+
+  // Skip when a cron job is running to avoid competing for inference resources.
+  const cronQueueSize = resolvedGetQueueSize(CommandLane.Cron);
+  if (cronQueueSize > 0) {
+    return { status: "skipped", reason: "cron-in-progress" };
+  }
+
+  // Opt-in: skip when any lane (subagent, nested) has active tasks.
+  if (heartbeat?.skipWhenBusy) {
+    const subagentSize = resolvedGetQueueSize(CommandLane.Subagent);
+    const nestedSize = resolvedGetQueueSize(CommandLane.Nested);
+    if (subagentSize + nestedSize > 0) {
+      return { status: "skipped", reason: "lanes-busy" };
+    }
   }
 
   // Preflight centralizes trigger classification, event inspection, and HEARTBEAT.md gating.
@@ -1133,8 +1149,13 @@ export function startHeartbeatRunner(opts: {
         advanceAgentSchedule(agent, now);
         continue;
       }
-      if (res.status === "skipped" && res.reason === "requests-in-flight") {
-        // Do not advance the schedule — the main lane is busy and the wake
+      if (
+        res.status === "skipped" &&
+        (res.reason === "requests-in-flight" ||
+          res.reason === "cron-in-progress" ||
+          res.reason === "lanes-busy")
+      ) {
+        // Do not advance the schedule — a lane is busy and the wake
         // layer will retry shortly (DEFAULT_RETRY_MS = 1 s).  Calling
         // scheduleNext() here would register a 0 ms timer that races with
         // the wake layer's 1 s retry and wins, bypassing the cooldown.
