@@ -9,7 +9,7 @@ import { isSenderIdAllowed, mergeDmAllowFromSources } from "../allow-from.js";
 const SMS_CHANNEL_ID = "sms";
 
 function normalizePhoneNumber(raw: string): string {
-  return raw.replace(/[\s\-()]/g, "");
+  return raw.replace(/[\s\-.()]/g, "");
 }
 
 export async function handleIncomingSms(
@@ -25,7 +25,8 @@ export async function handleIncomingSms(
   const cfg = loadConfig();
 
   // Allowlist gating: only route SMS from allowed phone numbers
-  const smsConfig = (cfg as Record<string, unknown>).sms as Record<string, unknown> | undefined;
+  const channels = (cfg as Record<string, unknown>).channels as Record<string, unknown> | undefined;
+  const smsConfig = channels?.sms as Record<string, unknown> | undefined;
   const allowFrom = mergeDmAllowFromSources({
     allowFrom: smsConfig?.allowFrom as Array<string | number> | undefined,
   });

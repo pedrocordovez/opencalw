@@ -238,7 +238,7 @@ class SmsManager(private val context: Context) {
         }
 
         private fun normalizePhoneNumber(phone: String): String {
-            return phone.replace(Regex("""[\s\-()]"""), "")
+            return phone.replace(Regex("""[\s\-.()]"""), "")
         }
 
         internal fun buildSendPlan(

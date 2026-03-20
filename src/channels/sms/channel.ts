@@ -33,8 +33,11 @@ const smsConfig: ChannelConfigAdapter<ResolvedSmsAccount> = {
   listAccountIds: () => [DEFAULT_ACCOUNT_ID],
   resolveAccount: (cfg: OpenClawConfig, accountId?: string | null) => {
     const id = accountId || DEFAULT_ACCOUNT_ID;
-    const smsConfig = (cfg as Record<string, unknown>).sms as Record<string, unknown> | undefined;
-    const allowFrom = smsConfig?.allowFrom as Array<string | number> | undefined;
+    const channels = (cfg as Record<string, unknown>).channels as
+      | Record<string, unknown>
+      | undefined;
+    const smsChannelConfig = channels?.sms as Record<string, unknown> | undefined;
+    const allowFrom = smsChannelConfig?.allowFrom as Array<string | number> | undefined;
     return {
       accountId: id,
       config: {
@@ -43,10 +46,11 @@ const smsConfig: ChannelConfigAdapter<ResolvedSmsAccount> = {
     };
   },
   resolveAllowFrom: (params) => {
-    const smsConfig = (params.cfg as Record<string, unknown>).sms as
+    const channels = (params.cfg as Record<string, unknown>).channels as
       | Record<string, unknown>
       | undefined;
-    return smsConfig?.allowFrom as Array<string | number> | undefined;
+    const smsChannelConfig = channels?.sms as Record<string, unknown> | undefined;
+    return smsChannelConfig?.allowFrom as Array<string | number> | undefined;
   },
 };
 
@@ -55,6 +59,9 @@ const smsOutbound: ChannelOutboundAdapter = {
   textChunkLimit: 1600,
   sendText: async ({ to, text, deps }) => {
     const result = await sendSmsViaNode({ to, text, deps });
+    if (!result.ok) {
+      throw new Error(result.error ?? "SMS send failed");
+    }
     return {
       channel: SMS_CHANNEL_ID,
       messageId: result.messageId ?? `sms-${Date.now()}`,

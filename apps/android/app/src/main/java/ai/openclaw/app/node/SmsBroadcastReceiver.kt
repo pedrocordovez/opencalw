@@ -19,14 +19,14 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
 
         // Group message parts by originating address (multi-part SMS)
         val grouped = mutableMapOf<String, StringBuilder>()
-        var latestTimestamp = 0L
+        val timestamps = mutableMapOf<String, Long>()
 
         for (smsMessage in messages) {
             val address = smsMessage.originatingAddress ?: continue
             val body = smsMessage.messageBody ?: continue
             grouped.getOrPut(address) { StringBuilder() }.append(body)
-            if (smsMessage.timestampMillis > latestTimestamp) {
-                latestTimestamp = smsMessage.timestampMillis
+            if (smsMessage.timestampMillis > (timestamps[address] ?: 0L)) {
+                timestamps[address] = smsMessage.timestampMillis
             }
         }
 
@@ -34,7 +34,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
             SmsChannelBridge.onSmsReceived(
                 address = address,
                 body = body.toString(),
-                timestampMs = latestTimestamp,
+                timestampMs = timestamps[address] ?: System.currentTimeMillis(),
             )
         }
     }
