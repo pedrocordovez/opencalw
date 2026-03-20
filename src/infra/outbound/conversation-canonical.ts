@@ -364,15 +364,15 @@ function resolveGenericConversation(
 ): CanonicalConversationContext {
   const parsed = findFirstParsedTarget(params.channel, params.targets);
   const threadId = normalizeThreadId(params.threadId);
-  const conversationId =
+  const targetConversationId =
     normalizeText(parsed?.to) ??
     resolveConversationIdFromTargets({
-      threadId,
       targets: params.targets,
     });
+  const conversationId = threadId ?? targetConversationId;
   const parentConversationId =
-    threadId && parsed?.to && normalizeText(parsed.to) !== conversationId
-      ? normalizeText(parsed.to)
+    threadId && targetConversationId && targetConversationId !== conversationId
+      ? targetConversationId
       : undefined;
   return {
     conversationId,

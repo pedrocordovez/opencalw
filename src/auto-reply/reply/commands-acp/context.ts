@@ -2,6 +2,10 @@ import { resolveSpawnOrigin, type SpawnOrigin } from "../../../agents/acp-spawn-
 import { DISCORD_THREAD_BINDING_CHANNEL } from "../../../channels/thread-bindings-policy.js";
 import { canonicalizeConversationContext } from "../../../infra/outbound/conversation-canonical.js";
 import type { HandleCommandsParams } from "../commands-types.js";
+import {
+  resolveMatrixConversationId,
+  resolveMatrixParentConversationId,
+} from "../matrix-context.js";
 
 function normalizeText(value: unknown): string {
   if (typeof value === "string") {
@@ -60,6 +64,19 @@ export function resolveAcpCommandThreadId(params: HandleCommandsParams): string 
 
 export function resolveAcpCommandConversationId(params: HandleCommandsParams): string | undefined {
   const channel = resolveAcpCommandChannel(params);
+  if (channel === "matrix") {
+    return resolveMatrixConversationId({
+      ctx: {
+        MessageThreadId: params.ctx.MessageThreadId,
+        OriginatingTo: params.ctx.OriginatingTo,
+        To: params.ctx.To,
+      },
+      command: {
+        to: params.command.to,
+      },
+    });
+  }
+
   const conversation = resolveAcpCommandCanonicalConversation(params);
   if ((channel === "telegram" || channel === "feishu") && !conversation.currentBindingEligible) {
     return undefined;
@@ -70,6 +87,18 @@ export function resolveAcpCommandConversationId(params: HandleCommandsParams): s
 export function resolveAcpCommandParentConversationId(
   params: HandleCommandsParams,
 ): string | undefined {
+  if (resolveAcpCommandChannel(params) === "matrix") {
+    return resolveMatrixParentConversationId({
+      ctx: {
+        MessageThreadId: params.ctx.MessageThreadId,
+        OriginatingTo: params.ctx.OriginatingTo,
+        To: params.ctx.To,
+      },
+      command: {
+        to: params.command.to,
+      },
+    });
+  }
   return resolveAcpCommandCanonicalConversation(params).parentConversationId;
 }
 
@@ -102,14 +131,12 @@ export function resolveAcpCommandBindingContext(params: HandleCommandsParams): {
   conversationId?: string;
   parentConversationId?: string;
 } {
-  const conversation = resolveAcpCommandCanonicalConversation(params);
+  const parentConversationId = resolveAcpCommandParentConversationId(params);
   return {
     channel: resolveAcpCommandChannel(params),
     accountId: resolveAcpCommandAccountId(params),
     threadId: resolveAcpCommandThreadId(params),
     conversationId: resolveAcpCommandConversationId(params),
-    ...(conversation.parentConversationId
-      ? { parentConversationId: conversation.parentConversationId }
-      : {}),
+    ...(parentConversationId ? { parentConversationId } : {}),
   };
 }
