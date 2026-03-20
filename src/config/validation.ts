@@ -22,6 +22,8 @@ import { findLegacyConfigIssues } from "./legacy.js";
 import type { OpenClawConfig, ConfigValidationIssue } from "./types.js";
 import { OpenClawSchema } from "./zod-schema.js";
 
+const UNKNOWN_KEY_STRIPPED_WARNING = `Unrecognized config key stripped at load time (run "openclaw doctor --fix" to persist removal)`;
+
 // ---------------------------------------------------------------------------
 // Unknown-key recovery helpers
 // ---------------------------------------------------------------------------
@@ -38,8 +40,13 @@ import { OpenClawSchema } from "./zod-schema.js";
 function stripUnrecognizedKeys(
   raw: unknown,
   issues: Array<{ code: string; path: PropertyKey[]; keys?: PropertyKey[] }>,
-): { cleaned: unknown; removedPaths: string[] } {
-  const clone = structuredClone(raw);
+): { cleaned: unknown; removedPaths: string[] } | null {
+  let clone: unknown;
+  try {
+    clone = structuredClone(raw);
+  } catch {
+    return null;
+  }
   const removedPaths: string[] = [];
 
   for (const issue of issues) {
@@ -164,7 +171,7 @@ export function validateConfigObjectRaw(
     // genuinely broken configs.
     const allUnrecognized = validated.error.issues.every((iss) => iss.code === "unrecognized_keys");
     if (allUnrecognized) {
-      const { cleaned, removedPaths } = stripUnrecognizedKeys(
+      const stripped = stripUnrecognizedKeys(
         raw,
         validated.error.issues as Array<{
           code: string;
@@ -172,11 +179,21 @@ export function validateConfigObjectRaw(
           keys?: PropertyKey[];
         }>,
       );
+      if (!stripped) {
+        return {
+          ok: false,
+          issues: validated.error.issues.map((iss) => ({
+            path: iss.path.join("."),
+            message: iss.message,
+          })),
+        };
+      }
+      const { cleaned, removedPaths } = stripped;
       const retried = OpenClawSchema.safeParse(cleaned);
       if (retried.success) {
         const warnings: ConfigValidationIssue[] = removedPaths.map((p) => ({
           path: p,
-          message: `Unrecognized config key stripped at load time (run "openclaw doctor --fix" to persist removal)`,
+          message: UNKNOWN_KEY_STRIPPED_WARNING,
         }));
         const config = retried.data as OpenClawConfig;
         const duplicates = findDuplicateAgentDirs(config);
@@ -234,6 +251,10 @@ export function validateConfigObjectRaw(
     ok: true,
     config: validated.data as OpenClawConfig,
   };
+}
+
+export function isUnknownKeyRecoveryWarning(warning: ConfigValidationIssue): boolean {
+  return warning.message === UNKNOWN_KEY_STRIPPED_WARNING;
 }
 
 export function validateConfigObject(
