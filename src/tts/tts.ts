@@ -521,7 +521,9 @@ function resolveEdgeOutputFormat(config: ResolvedTtsConfig): string {
 }
 
 function containsChineseCharacters(text: string): boolean {
-  return /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/u.test(text);
+  return /[\u2e80-\u2eff\u2f00-\u2fdf\u3100-\u312f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/u.test(
+    text,
+  );
 }
 
 function usesChineseEdgeVoice(config: ResolvedTtsConfig["edge"]): boolean {
@@ -686,10 +688,17 @@ export async function textToSpeech(params: {
       if (!resolvedProvider) {
         continue;
       }
+      const configForProvider =
+        provider === "microsoft"
+          ? {
+              ...config,
+              edge: resolveEdgeVoiceConfigForText(params.text, config.edge),
+            }
+          : config;
       const synthesis = await resolvedProvider.synthesize({
         text: params.text,
         cfg: params.cfg,
-        config,
+        config: configForProvider,
         target,
         overrides: params.overrides,
       });
