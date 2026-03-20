@@ -484,6 +484,7 @@ export async function deliverOutboundPayloads(
         channel,
         to,
         accountId: params.accountId,
+        sessionId: params.session?.key,
         payloads,
         threadId: params.threadId,
         replyToId: params.replyToId,
