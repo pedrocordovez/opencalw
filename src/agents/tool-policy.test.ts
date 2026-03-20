@@ -136,6 +136,11 @@ describe("TOOL_POLICY_CONFORMANCE", () => {
     expect(TOOL_POLICY_CONFORMANCE.toolGroups).toEqual(TOOL_GROUPS);
   });
 
+  it("includes all exported policy constants needed for drift detection", async () => {
+    const { TOOL_NAME_ALIASES } = await import("./tool-policy.js");
+    expect(TOOL_POLICY_CONFORMANCE.toolNameAliases).toEqual(TOOL_NAME_ALIASES);
+  });
+
   it("is JSON-serializable", () => {
     expect(() => JSON.stringify(TOOL_POLICY_CONFORMANCE)).not.toThrow();
   });
