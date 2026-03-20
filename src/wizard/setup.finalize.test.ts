@@ -49,6 +49,21 @@ const listConfiguredWebSearchProviders = vi.hoisted(() =>
   vi.fn<(params?: { config?: OpenClawConfig }) => PluginWebSearchProviderEntry[]>(() => []),
 );
 
+function createWebSearchProviderEntry(
+  params: Pick<
+    PluginWebSearchProviderEntry,
+    "id" | "label" | "hint" | "envVars" | "placeholder" | "signupUrl" | "credentialPath"
+  > & { pluginId?: string },
+): PluginWebSearchProviderEntry {
+  return {
+    ...params,
+    pluginId: params.pluginId ?? String(params.id),
+    getCredentialValue: () => undefined,
+    setCredentialValue: () => {},
+    createTool: () => null,
+  };
+}
+
 vi.mock("../commands/onboard-helpers.js", () => ({
   detectBrowserOpenSupport: vi.fn(async () => ({ ok: false })),
   formatControlUiSshHint: vi.fn(() => "ssh hint"),
@@ -414,7 +429,7 @@ describe("finalizeSetupWizard", () => {
 
   it("only reports legacy auto-detect for runtime-visible providers", async () => {
     listConfiguredWebSearchProviders.mockReturnValue([
-      {
+      createWebSearchProviderEntry({
         id: "perplexity",
         label: "Perplexity Search",
         hint: "Fast web answers",
@@ -422,7 +437,7 @@ describe("finalizeSetupWizard", () => {
         placeholder: "pplx-...",
         signupUrl: "https://www.perplexity.ai/",
         credentialPath: "plugins.entries.perplexity.config.webSearch.apiKey",
-      },
+      }),
     ]);
     hasExistingKey.mockImplementation((_config, provider) => provider === "perplexity");
 
@@ -463,7 +478,7 @@ describe("finalizeSetupWizard", () => {
 
   it("uses configured provider resolution instead of the active runtime registry", async () => {
     listConfiguredWebSearchProviders.mockReturnValue([
-      {
+      createWebSearchProviderEntry({
         id: "firecrawl",
         label: "Firecrawl Search",
         hint: "Structured results",
@@ -471,7 +486,7 @@ describe("finalizeSetupWizard", () => {
         placeholder: "fc-...",
         signupUrl: "https://www.firecrawl.dev/",
         credentialPath: "plugins.entries.firecrawl.config.webSearch.apiKey",
-      },
+      }),
     ]);
     hasExistingKey.mockImplementation((_config, provider) => provider === "firecrawl");
 

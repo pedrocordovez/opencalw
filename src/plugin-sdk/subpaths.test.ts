@@ -128,7 +128,6 @@ describe("plugin-sdk subpath exports", () => {
     expect(pluginSdkSubpaths).not.toContain("whatsapp-shared");
     expect(pluginSdkSubpaths).not.toContain("secret-input-runtime");
     expect(pluginSdkSubpaths).not.toContain("secret-input-schema");
-    expect(pluginSdkSubpaths).not.toContain("zai");
     expect(pluginSdkSubpaths).not.toContain("discord-core");
     expect(pluginSdkSubpaths).not.toContain("slack-core");
     expect(pluginSdkSubpaths).not.toContain("provider-model-definitions");
@@ -180,6 +179,11 @@ describe("plugin-sdk subpath exports", () => {
 
   it("exports account helper builders from the dedicated subpath", () => {
     expect(typeof accountHelpersSdk.createAccountListHelpers).toBe("function");
+  });
+
+  it("exports ZAI endpoint helpers from the dedicated subpath", async () => {
+    const zaiSdk = await import("openclaw/plugin-sdk/zai");
+    expect(typeof zaiSdk.detectZaiEndpoint).toBe("function");
   });
 
   it("exports device bootstrap helpers from the dedicated subpath", async () => {
