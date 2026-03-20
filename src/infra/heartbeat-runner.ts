@@ -558,6 +558,10 @@ export async function runHeartbeatOnce(opts: {
   }
 
   // Skip when a cron job is running to avoid competing for inference resources.
+  // NOTE: this catches manually-triggered / enqueued cron runs.  Timer-driven
+  // cron jobs execute outside the command queue (via onTimer), so they are not
+  // reflected in CommandLane.Cron.  A follow-up should route timer-driven cron
+  // execution through the lane or expose CronService.isRunning().
   const cronQueueSize = resolvedGetQueueSize(CommandLane.Cron);
   if (cronQueueSize > 0) {
     return { status: "skipped", reason: "cron-in-progress" };
@@ -1127,6 +1131,7 @@ export function startHeartbeatRunner(opts: {
       }
     }
 
+    let hadLanesBusy = false;
     for (const agent of state.agents.values()) {
       if (isInterval && now < agent.nextDueMs) {
         continue;
@@ -1162,7 +1167,9 @@ export function startHeartbeatRunner(opts: {
       if (res.status === "skipped" && res.reason === "lanes-busy") {
         // lanes-busy is per-agent (opt-in via skipWhenBusy), so do not
         // short-circuit the entire scheduler — other agents may still
-        // need to run.  Skip this agent without advancing its schedule.
+        // need to run.  Skip this agent without advancing its schedule,
+        // and defer to the wake layer's 1 s retry (no scheduleNext).
+        hadLanesBusy = true;
         continue;
       }
       if (res.status !== "skipped" || res.reason !== "disabled") {
@@ -1171,6 +1178,14 @@ export function startHeartbeatRunner(opts: {
       if (res.status === "ran") {
         ran = true;
       }
+    }
+
+    if (hadLanesBusy && !ran) {
+      // At least one agent was skipped due to lanes-busy and no agent
+      // ran successfully.  Return without calling scheduleNext() so the
+      // wake layer retries after DEFAULT_RETRY_MS (1 s) instead of a
+      // tight 0 ms re-arm caused by the un-advanced nextDueMs.
+      return { status: "skipped", reason: "lanes-busy" };
     }
 
     scheduleNext();
