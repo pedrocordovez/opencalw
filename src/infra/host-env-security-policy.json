@@ -16,7 +16,6 @@
     "ENV",
     "GIT_EXTERNAL_DIFF",
     "GIT_EXEC_PATH",
-    "GIT_SSH_COMMAND",
     "SHELL",
     "SHELLOPTS",
     "PS4",
@@ -72,6 +71,14 @@
     "SDKMAN_DIR",
     "NVM_DIR"
   ],
-  "blockedOverridePrefixes": ["GIT_CONFIG_", "NPM_CONFIG_"],
-  "blockedPrefixes": ["DYLD_", "LD_", "BASH_FUNC_", "OPENCLAW_"]
+  "blockedOverridePrefixes": [
+    "GIT_CONFIG_",
+    "NPM_CONFIG_"
+  ],
+  "blockedPrefixes": [
+    "DYLD_",
+    "LD_",
+    "BASH_FUNC_",
+    "OPENCLAW_"
+  ]
 }
