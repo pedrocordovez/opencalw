@@ -46,3 +46,37 @@ export function pruneProcessedHistoryImages(messages: AgentMessage[]): boolean {
 
   return didMutate;
 }
+
+/**
+ * Strip inline image content from user and toolResult messages before session
+ * JSONL persistence. Returns a shallow clone with image blocks replaced by a
+ * text marker. Pure function — does not mutate the input.
+ *
+ * Matches the role scope of the sibling runtime pruner `pruneProcessedHistoryImages`.
+ */
+export function stripImageContentForPersistence(message: AgentMessage): AgentMessage {
+  if (message.role !== "user" && message.role !== "toolResult") {
+    return message;
+  }
+  const content = (message as { content?: unknown }).content;
+  if (!Array.isArray(content)) {
+    return message;
+  }
+  let hasImage = false;
+  for (const block of content) {
+    if (block && typeof block === "object" && (block as { type?: string }).type === "image") {
+      hasImage = true;
+      break;
+    }
+  }
+  if (!hasImage) {
+    return message;
+  }
+  const strippedContent = content.map((block: unknown) => {
+    if (block && typeof block === "object" && (block as { type?: string }).type === "image") {
+      return { type: "text", text: PRUNED_HISTORY_IMAGE_MARKER };
+    }
+    return block;
+  });
+  return { ...message, content: strippedContent } as AgentMessage;
+}
