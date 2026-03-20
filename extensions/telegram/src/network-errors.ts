@@ -224,6 +224,9 @@ export function isSafeToRetrySendError(err: unknown): boolean {
 
     // grammY "Network request for X failed after N attempts" indicates a
     // transport-level failure — the request never reached Telegram.
+    // NOTE: grammY failed-after envelope implies all N internal retries exhausted.
+    // Duplicate risk accepted; grammY update-ID offset tracking prevents
+    // re-processing already-seen messages.
     const message = formatErrorMessage(candidate).trim().toLowerCase();
     if (message && GRAMMY_NETWORK_REQUEST_FAILED_AFTER_RE.test(message)) {
       return true;
