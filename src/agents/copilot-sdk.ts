@@ -132,22 +132,13 @@ export type CopilotAgentRunResult = {
 export async function runCopilotAgent(
   options: CopilotAgentRunOptions,
 ): Promise<CopilotAgentRunResult> {
-  // Apply backend env overrides if provided.
-  const envOverrides = options.env;
-  const envRestore: Array<{ key: string; prev: string | undefined }> = [];
-  if (envOverrides) {
-    for (const [key, value] of Object.entries(envOverrides)) {
-      envRestore.push({ key, prev: process.env[key] });
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
+  // Pass env overrides directly to the SDK client so we never mutate
+  // process.env (which would race with concurrent requests).
+  const clientEnv = options.env ? { ...process.env, ...options.env } : undefined;
 
   const client = await createCopilotClient({
     cwd: options.workspaceDir,
+    ...(clientEnv && { env: clientEnv }),
   });
 
   let session: CopilotSession | undefined;
@@ -207,8 +198,10 @@ export async function runCopilotAgent(
 
     return { text, sessionId };
   } catch (err) {
-    // On error, clean up the session so we don't leak server-side state.
-    if (session) {
+    // Only destroy freshly-created sessions on error; for resumed sessions a
+    // transient failure (timeout, rate-limit) shouldn't blow away the
+    // persisted conversation — the caller can retry on the next turn.
+    if (session && !options.sessionId) {
       try {
         await session.destroy();
       } catch (destroyErr) {
@@ -219,14 +212,6 @@ export async function runCopilotAgent(
     }
     throw err;
   } finally {
-    // Restore environment if overrides were applied.
-    for (const { key, prev } of envRestore) {
-      if (prev === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = prev;
-      }
-    }
     try {
       await client.stop();
     } catch (err) {
