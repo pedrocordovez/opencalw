@@ -84,6 +84,7 @@
   "keyed-async-queue",
   "line",
   "llm-task",
+  "memory-core",
   "memory-lancedb",
   "minimax-portal-auth",
   "provider-auth",
