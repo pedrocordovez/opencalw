@@ -464,6 +464,10 @@ export async function spawnAcpDirect(
 
   const bindingService = getSessionBindingService();
   const requesterParsedSession = parseAgentSessionKey(parentSessionKey);
+  const requesterSessionThreadId = resolveRequesterSessionThreadId(
+    ctx.agentSessionKey,
+    ctx.agentThreadId,
+  );
   const requesterIsSubagentSession =
     Boolean(requesterParsedSession) && isSubagentSessionKey(parentSessionKey);
   const requesterHasActiveSubagentBinding =
@@ -473,9 +477,9 @@ export async function spawnAcpDirect(
           .some((record) => record.targetKind === "subagent" && record.status !== "ended")
       : false;
   const requesterHasThreadContext =
-    typeof ctx.agentThreadId === "string"
-      ? ctx.agentThreadId.trim().length > 0
-      : ctx.agentThreadId != null;
+    typeof requesterSessionThreadId === "string"
+      ? requesterSessionThreadId.trim().length > 0
+      : requesterSessionThreadId != null;
   const requesterHeartbeatEnabled = isHeartbeatEnabledForSessionAgent({
     cfg,
     sessionKey: parentSessionKey,
@@ -537,7 +541,7 @@ export async function spawnAcpDirect(
       channel: ctx.agentChannel,
       accountId: ctx.agentAccountId,
       to: ctx.agentTo,
-      threadId: resolveRequesterSessionThreadId(ctx.agentSessionKey, ctx.agentThreadId),
+      threadId: requesterSessionThreadId,
     });
     if (!prepared.ok) {
       return {
@@ -670,7 +674,7 @@ export async function spawnAcpDirect(
     channel: ctx.agentChannel,
     accountId: ctx.agentAccountId,
     to: ctx.agentTo,
-    threadId: resolveRequesterSessionThreadId(ctx.agentSessionKey, ctx.agentThreadId),
+    threadId: requesterSessionThreadId,
   });
   // For thread-bound ACP spawns, force bootstrap delivery to the new child thread.
   const boundThreadIdRaw = binding?.conversation.conversationId;
