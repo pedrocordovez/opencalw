@@ -34,13 +34,38 @@ function resolveExternalRepairComputeBaseMs(params: {
   return Math.min(nowMs, normalizedReloadedUpdatedAtMs);
 }
 
+function shouldRepairColdLoadNextRun(params: { job: CronJob; nowMs: number }): boolean {
+  const { job, nowMs } = params;
+  if (!job.enabled) {
+    return false;
+  }
+  if ((job.state.consecutiveErrors ?? 0) > 0) {
+    return false;
+  }
+  if (typeof job.updatedAtMs !== "number" || !Number.isFinite(job.updatedAtMs)) {
+    return false;
+  }
+  const persistedNextRunAtMs = job.state.nextRunAtMs;
+  if (typeof persistedNextRunAtMs !== "number" || !Number.isFinite(persistedNextRunAtMs)) {
+    return false;
+  }
+  // Cold-load repair is only for stale future schedules edited while the
+  // gateway was offline. Already-due timestamps should be preserved so they can
+  // execute on the next tick.
+  if (persistedNextRunAtMs <= nowMs) {
+    return false;
+  }
+  const computeBaseMs = Math.min(nowMs, Math.max(0, Math.floor(job.updatedAtMs)));
+  return computeBaseMs < persistedNextRunAtMs;
+}
+
 function repairNextRunsAfterExternalReload(params: {
   state: CronServiceState;
   previousJobs: CronJob[] | undefined;
 }): boolean {
   const { state, previousJobs } = params;
   const skipRecomputeJobIds = state.skipNextReloadRepairRecomputeJobIds;
-  if (!state.store || !previousJobs?.length) {
+  if (!state.store) {
     return false;
   }
   if (skipRecomputeJobIds.size > 0) {
@@ -52,28 +77,28 @@ function repairNextRunsAfterExternalReload(params: {
     }
   }
 
-  const previousById = new Map(previousJobs.map((job) => [job.id, job]));
+  const previousById = new Map((previousJobs ?? []).map((job) => [job.id, job]));
   const now = state.deps.nowMs();
   let changed = false;
 
   for (const job of state.store.jobs) {
     const previous = previousById.get(job.id);
-    if (!previous) {
-      continue;
-    }
-
-    const scheduleChanged = !schedulesEqual(previous.schedule, job.schedule);
-    const enabledChanged = previous.enabled !== job.enabled;
-    if (!scheduleChanged && !enabledChanged) {
+    const coldLoadRepairCandidate =
+      previousJobs === undefined && shouldRepairColdLoadNextRun({ job, nowMs: now });
+    const scheduleChanged = previous ? !schedulesEqual(previous.schedule, job.schedule) : false;
+    const enabledChanged = previous ? previous.enabled !== job.enabled : false;
+    if (!scheduleChanged && !enabledChanged && !coldLoadRepairCandidate) {
       continue;
     }
 
     skipRecomputeJobIds.delete(job.id);
-    const computeBaseMs = resolveExternalRepairComputeBaseMs({
-      nowMs: now,
-      reloadedUpdatedAtMs: job.updatedAtMs,
-      previousUpdatedAtMs: previous.updatedAtMs,
-    });
+    const computeBaseMs = coldLoadRepairCandidate
+      ? Math.min(now, Math.max(0, Math.floor(job.updatedAtMs)))
+      : resolveExternalRepairComputeBaseMs({
+          nowMs: now,
+          reloadedUpdatedAtMs: job.updatedAtMs,
+          previousUpdatedAtMs: previous?.updatedAtMs ?? Number.NEGATIVE_INFINITY,
+        });
     let nextRunAtMs: number | undefined;
     try {
       nextRunAtMs = job.enabled ? computeJobNextRunAtMs(job, computeBaseMs) : undefined;
@@ -102,6 +127,7 @@ function repairNextRunsAfterExternalReload(params: {
         jobId: job.id,
         scheduleChanged,
         enabledChanged,
+        coldLoadRepairCandidate,
         computeBaseMs,
         nextRunAtMs: job.state.nextRunAtMs,
       },
