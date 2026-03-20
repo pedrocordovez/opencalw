@@ -57,7 +57,28 @@ export type SubagentSpawnPreparation = {
 };
 
 export type SubagentEndReason = "deleted" | "completed" | "swept" | "released";
-export type ContextEngineRuntimeContext = Record<string, unknown>;
+export type ContextEngineRuntimeContext = Record<string, unknown> & {
+  /**
+   * Approximate size of the host-owned system prompt before context-engine
+   * additions are prepended.
+   */
+  systemPromptChars?: number;
+  systemPromptTokensEstimate?: number;
+  /** Skill blocks are already included in systemPromptChars; these are breakdowns. */
+  skillsPromptChars?: number;
+  /** Tool list/schema chars are already included in systemPromptChars; these are breakdowns. */
+  toolListChars?: number;
+  toolSchemaChars?: number;
+  /** Approximate size of the current user prompt for the pending run. */
+  currentPromptChars?: number;
+  currentPromptTokensEstimate?: number;
+  /**
+   * Host-owned context reserved outside the engine-controlled history slice.
+   * This usually includes the base system prompt and current user prompt.
+   */
+  reservedContextCharsEstimate?: number;
+  reservedContextTokensEstimate?: number;
+};
 
 /**
  * ContextEngine defines the pluggable contract for context management.
@@ -131,6 +152,8 @@ export interface ContextEngine {
     sessionKey?: string;
     messages: AgentMessage[];
     tokenBudget?: number;
+    /** Optional runtime-owned context for engines that need caller state. */
+    runtimeContext?: ContextEngineRuntimeContext;
   }): Promise<AssembleResult>;
 
   /**

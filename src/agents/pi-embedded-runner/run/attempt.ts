@@ -100,6 +100,7 @@ import { normalizeToolName } from "../../tool-policy.js";
 import { resolveTranscriptPolicy } from "../../transcript-policy.js";
 import { DEFAULT_BOOTSTRAP_FILENAME } from "../../workspace.js";
 import { isRunnerAbortError } from "../abort.js";
+import { buildEmbeddedAssembleRuntimeContext } from "../assemble-runtime-context.js";
 import { appendCacheTtlTimestamp, isCacheTtlEligibleProvider } from "../cache-ttl.js";
 import type { CompactEmbeddedPiSessionParams } from "../compact.js";
 import { buildEmbeddedCompactionRuntimeContext } from "../compaction-runtime-context.js";
@@ -1327,6 +1328,23 @@ export function buildAfterTurnRuntimeContext(params: {
   });
 }
 
+/** Build runtime context passed into context-engine assemble hooks. */
+export function buildAssembleRuntimeContext(params: {
+  prompt?: string | null;
+  systemPromptText?: string | null;
+  systemPromptReport?: {
+    systemPrompt?: { chars?: number };
+    skills?: { promptChars?: number };
+    tools?: { listChars?: number; schemaChars?: number };
+  } | null;
+}) {
+  return buildEmbeddedAssembleRuntimeContext({
+    prompt: params.prompt,
+    systemPromptText: params.systemPromptText,
+    systemPromptReport: params.systemPromptReport,
+  });
+}
+
 function summarizeMessagePayload(msg: AgentMessage): { textChars: number; imageBlocks: number } {
   const content = (msg as { content?: unknown }).content;
   if (typeof content === "string") {
@@ -2167,6 +2185,11 @@ export async function runEmbeddedAttempt(
               sessionKey: params.sessionKey,
               messages: activeSession.messages,
               tokenBudget: params.contextTokenBudget,
+              runtimeContext: buildAssembleRuntimeContext({
+                prompt: params.prompt,
+                systemPromptText,
+                systemPromptReport,
+              }),
             });
             if (assembled.messages !== activeSession.messages) {
               activeSession.agent.replaceMessages(assembled.messages);
