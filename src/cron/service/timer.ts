@@ -17,6 +17,7 @@ import {
   computeJobNextRunAtMs,
   consumeSkipNextReloadRepairRecompute,
   nextWakeAtMs,
+  removeJobById,
   recomputeNextRunsForMaintenance,
   recordScheduleComputeError,
   resolveJobPayloadTextForMain,
@@ -512,8 +513,7 @@ function applyOutcomeToStoredJob(state: CronServiceState, result: TimedCronRunOu
 
   emitJobFinished(state, job, result, result.startedAt);
 
-  if (shouldDelete) {
-    store.jobs = jobs.filter((entry) => entry.id !== job.id);
+  if (shouldDelete && removeJobById(state, job.id)) {
     emit(state, { jobId: job.id, action: "removed" });
   }
 }
@@ -1208,8 +1208,7 @@ export async function executeJob(
 
   emitJobFinished(state, job, coreResult, startedAt);
 
-  if (shouldDelete && state.store) {
-    state.store.jobs = state.store.jobs.filter((j) => j.id !== job.id);
+  if (shouldDelete && removeJobById(state, job.id)) {
     emit(state, { jobId: job.id, action: "removed" });
   }
 }

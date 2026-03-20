@@ -127,7 +127,7 @@ export type CronServiceState = {
   warnedDisabled: boolean;
   storeLoadedAtMs: number | null;
   storeFileMtimeMs: number | null;
-  skipNextReloadRepairRecomputeJobIds?: Set<string>;
+  skipNextReloadRepairRecomputeJobIds: Set<string>;
 };
 
 export function createCronServiceState(deps: CronServiceDeps): CronServiceState {

@@ -238,6 +238,19 @@ export function findJobOrThrow(state: CronServiceState, id: string) {
   return job;
 }
 
+export function removeJobById(state: CronServiceState, jobId: string): boolean {
+  if (!state.store) {
+    return false;
+  }
+  const before = state.store.jobs.length;
+  state.store.jobs = state.store.jobs.filter((job) => job.id !== jobId);
+  const removed = state.store.jobs.length !== before;
+  if (removed) {
+    state.skipNextReloadRepairRecomputeJobIds.delete(jobId);
+  }
+  return removed;
+}
+
 export function computeJobNextRunAtMs(job: CronJob, nowMs: number): number | undefined {
   if (!job.enabled) {
     return undefined;
@@ -414,8 +427,7 @@ function walkSchedulableJobs(
 }
 
 export function hasSkipNextReloadRepairRecompute(state: CronServiceState, jobId: string): boolean {
-  const pending = state.skipNextReloadRepairRecomputeJobIds;
-  return pending?.has(jobId) === true;
+  return state.skipNextReloadRepairRecomputeJobIds.has(jobId);
 }
 
 export function consumeSkipNextReloadRepairRecompute(
@@ -425,7 +437,7 @@ export function consumeSkipNextReloadRepairRecompute(
   if (!hasSkipNextReloadRepairRecompute(state, jobId)) {
     return false;
   }
-  state.skipNextReloadRepairRecomputeJobIds?.delete(jobId);
+  state.skipNextReloadRepairRecomputeJobIds.delete(jobId);
   return true;
 }
 

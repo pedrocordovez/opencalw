@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import { setupCronServiceSuite, writeCronStoreSnapshot } from "./service.test-harness.js";
 import { recomputeNextRuns, recomputeNextRunsForMaintenance } from "./service/jobs.js";
-import { run } from "./service/ops.js";
+import { remove, run } from "./service/ops.js";
 import { createCronServiceState } from "./service/state.js";
 import { ensureLoaded } from "./service/store.js";
 import type { CronJob } from "./types.js";
@@ -455,5 +455,121 @@ describe("forceReload repairs externally changed cron schedules", () => {
     expect(persistedJob?.enabled).toBe(false);
     expect(persistedJob?.state?.nextRunAtMs).toBeUndefined();
     expect(persistedJob?.state?.lastStatus).toBe("ok");
+  });
+
+  it("clears reload-repair skip markers when a job is removed before same-id rebuild", async () => {
+    const store = await makeStorePath();
+    const nowMs = Date.parse("2026-03-19T01:44:00.000Z");
+    const jobId = "external-reload-skip-marker-id-reuse";
+
+    const createJob = (expr: string): CronJob => ({
+      id: jobId,
+      name: "external reload skip marker id reuse",
+      enabled: true,
+      createdAtMs: Date.parse("2026-03-18T00:30:00.000Z"),
+      updatedAtMs: Date.parse("2026-03-19T01:44:00.000Z"),
+      schedule: { kind: "cron", expr, tz: "UTC", staggerMs: 0 },
+      sessionTarget: "main",
+      wakeMode: "next-heartbeat",
+      payload: { kind: "systemEvent", text: "tick" },
+      state: {},
+    });
+
+    await writeCronStoreSnapshot({
+      storePath: store.storePath,
+      jobs: [createJob("*/15 * * * *")],
+    });
+
+    const state = createCronServiceState({
+      cronEnabled: true,
+      storePath: store.storePath,
+      log: noopLogger,
+      nowMs: () => nowMs,
+      enqueueSystemEvent: vi.fn(),
+      requestHeartbeatNow: vi.fn(),
+      runIsolatedAgentJob: vi.fn(async () => ({ status: "ok" as const })),
+    });
+
+    await ensureLoaded(state, { skipRecompute: true });
+
+    await writeCronStoreSnapshot({
+      storePath: store.storePath,
+      jobs: [createJob("not a valid cron")],
+    });
+    await ensureLoaded(state, { forceReload: true, skipRecompute: true });
+    expect(state.skipNextReloadRepairRecomputeJobIds.has(jobId)).toBe(true);
+
+    const removed = await remove(state, jobId);
+    expect(removed).toEqual({ ok: true, removed: true });
+    expect(state.skipNextReloadRepairRecomputeJobIds.has(jobId)).toBe(false);
+
+    await writeCronStoreSnapshot({
+      storePath: store.storePath,
+      jobs: [createJob("*/5 * * * *")],
+    });
+    await ensureLoaded(state, { forceReload: true, skipRecompute: true });
+    recomputeNextRunsForMaintenance(state);
+
+    const rebuilt = state.store?.jobs.find((job) => job.id === jobId);
+    expect(typeof rebuilt?.state.nextRunAtMs).toBe("number");
+    expect(Number.isFinite(rebuilt?.state.nextRunAtMs)).toBe(true);
+    expect(rebuilt?.state.scheduleErrorCount).toBeUndefined();
+  });
+
+  it("recomputes nextRunAtMs when external every schedule changes", async () => {
+    const store = await makeStorePath();
+    const nowMs = Date.parse("2026-03-19T01:44:00.000Z");
+    const jobId = "external-every-schedule-change";
+
+    const createEveryJob = (everyMs: number): CronJob => ({
+      id: jobId,
+      name: "external every schedule change",
+      enabled: true,
+      createdAtMs: Date.parse("2026-03-18T00:00:00.000Z"),
+      updatedAtMs: Date.parse("2026-03-19T01:44:00.000Z"),
+      schedule: {
+        kind: "every",
+        everyMs,
+        anchorMs: Date.parse("2026-03-19T00:00:00.000Z"),
+      },
+      sessionTarget: "main",
+      wakeMode: "next-heartbeat",
+      payload: { kind: "systemEvent", text: "tick" },
+      state: {
+        nextRunAtMs: Date.parse("2026-03-20T00:00:00.000Z"),
+      },
+    });
+
+    await writeCronStoreSnapshot({
+      storePath: store.storePath,
+      jobs: [createEveryJob(6 * 60_000)],
+    });
+
+    const state = createCronServiceState({
+      cronEnabled: true,
+      storePath: store.storePath,
+      log: noopLogger,
+      nowMs: () => nowMs,
+      enqueueSystemEvent: vi.fn(),
+      requestHeartbeatNow: vi.fn(),
+      runIsolatedAgentJob: vi.fn(async () => ({ status: "ok" as const })),
+    });
+
+    await ensureLoaded(state, { skipRecompute: true });
+
+    await writeCronStoreSnapshot({
+      storePath: store.storePath,
+      jobs: [createEveryJob(60_000)],
+    });
+
+    await ensureLoaded(state, { forceReload: true, skipRecompute: true });
+
+    const reloaded = state.store?.jobs.find((job) => job.id === jobId);
+    expect(reloaded?.schedule).toEqual({
+      kind: "every",
+      everyMs: 60_000,
+      anchorMs: Date.parse("2026-03-19T00:00:00.000Z"),
+    });
+    expect(reloaded?.state.nextRunAtMs).toBe(Date.parse("2026-03-19T01:44:00.000Z"));
   });
 });

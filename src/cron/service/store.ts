@@ -3,6 +3,7 @@ import { normalizeStoredCronJobs } from "../store-migration.js";
 import { loadCronStore, saveCronStore } from "../store.js";
 import type { CronJob } from "../types.js";
 import { computeJobNextRunAtMs, recordScheduleComputeError, recomputeNextRuns } from "./jobs.js";
+import { schedulesEqual } from "./schedule-equality.js";
 import type { CronServiceState } from "./state.js";
 
 async function getFileMtimeMs(path: string): Promise<number | null> {
@@ -14,32 +15,12 @@ async function getFileMtimeMs(path: string): Promise<number | null> {
   }
 }
 
-function schedulesEqual(a: CronJob["schedule"], b: CronJob["schedule"]): boolean {
-  if (a.kind !== b.kind) {
-    return false;
-  }
-  if (a.kind === "at" && b.kind === "at") {
-    return a.at === b.at;
-  }
-  if (a.kind === "every" && b.kind === "every") {
-    return a.everyMs === b.everyMs && a.anchorMs === b.anchorMs;
-  }
-  if (a.kind === "cron" && b.kind === "cron") {
-    return a.expr === b.expr && a.tz === b.tz && a.staggerMs === b.staggerMs;
-  }
-  return false;
-}
-
-function getSkipNextReloadRepairRecomputeJobIds(state: CronServiceState): Set<string> {
-  return (state.skipNextReloadRepairRecomputeJobIds ??= new Set());
-}
-
 function repairNextRunsAfterExternalReload(params: {
   state: CronServiceState;
   previousJobs: CronJob[] | undefined;
 }): boolean {
   const { state, previousJobs } = params;
-  const skipRecomputeJobIds = getSkipNextReloadRepairRecomputeJobIds(state);
+  const skipRecomputeJobIds = state.skipNextReloadRepairRecomputeJobIds;
   if (!state.store || !previousJobs?.length) {
     return false;
   }
