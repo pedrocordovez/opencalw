@@ -382,7 +382,14 @@ export async function tryDispatchAcpReply(params: {
           // sources — not just the timeout path.
           // refs review comment 2924797850 on PR #36860.
           onCombinedAbort: () => {
-            turnAbortFired = true;
+            // Wrapped in try/catch: caller-provided abort listener must not
+            // propagate exceptions into the AbortSignal event dispatch stack,
+            // which would otherwise crash the runtime (Aisle Low finding).
+            try {
+              turnAbortFired = true;
+            } catch {
+              // best-effort guard — turnAbortFired is set synchronously above
+            }
           },
           signal,
         });

@@ -1308,6 +1308,14 @@ export class AcpSessionManager {
     this.errorCountsByCode.set(normalized, (this.errorCountsByCode.get(normalized) ?? 0) + 1);
   }
 
+  // shouldRetryTurnWithFreshHandle / sawTurnOutput: retained alongside the new
+  // abort-aware delivery guard (PR #49420). The retry handles a distinct failure
+  // mode — acpx process crash *before* any output — that is orthogonal to abort
+  // cancellation and ghost-turn prevention. The two mechanisms do not conflict:
+  // retry only fires on attempt=0 with no output and a recoverable exit code,
+  // while abort suppression fires on any abort signal regardless of output state.
+  // Removing the retry would surface acpx process crashes as hard ACP_TURN_FAILED
+  // errors; retaining it keeps the transparent single-retry behaviour for users.
   private shouldRetryTurnWithFreshHandle(params: {
     attempt: number;
     sessionKey: string;
