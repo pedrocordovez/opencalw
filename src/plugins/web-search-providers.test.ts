@@ -7,6 +7,7 @@ describe("resolveBundledPluginWebSearchProviders", () => {
 
     expect(providers.map((provider) => `${provider.pluginId}:${provider.id}`)).toEqual([
       "brave:brave",
+      "aimlapi:aimlapi",
       "google:gemini",
       "xai:grok",
       "moonshot:kimi",
@@ -16,6 +17,7 @@ describe("resolveBundledPluginWebSearchProviders", () => {
     ]);
     expect(providers.map((provider) => provider.credentialPath)).toEqual([
       "plugins.entries.brave.config.webSearch.apiKey",
+      "plugins.entries.aimlapi.config.webSearch.apiKey",
       "plugins.entries.google.config.webSearch.apiKey",
       "plugins.entries.xai.config.webSearch.apiKey",
       "plugins.entries.moonshot.config.webSearch.apiKey",
@@ -43,6 +45,7 @@ describe("resolveBundledPluginWebSearchProviders", () => {
 
     expect(providers.map((provider) => provider.pluginId)).toEqual([
       "brave",
+      "aimlapi",
       "google",
       "xai",
       "moonshot",
@@ -97,6 +100,7 @@ describe("resolveBundledPluginWebSearchProviders", () => {
 
     expect(providers.map((provider) => `${provider.pluginId}:${provider.id}`)).toEqual([
       "brave:brave",
+      "aimlapi:aimlapi",
       "google:gemini",
       "xai:grok",
       "moonshot:kimi",

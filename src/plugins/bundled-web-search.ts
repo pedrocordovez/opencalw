@@ -105,6 +105,23 @@ function resolvePerplexityRuntimeMetadata(
 
 const BUNDLED_WEB_SEARCH_PROVIDER_DESCRIPTORS = [
   {
+    pluginId: "aimlapi",
+    id: "aimlapi",
+    label: "AI/ML API Search",
+    hint: "AIMLAPI web search via Perplexity Sonar-compatible models",
+    envVars: ["AIMLAPI_API_KEY"],
+    placeholder: "aiml-...",
+    signupUrl: "https://aimlapi.com",
+    docsUrl: "https://docs.openclaw.ai/tools/web",
+    autoDetectOrder: 15,
+    credentialPath: "plugins.entries.aimlapi.config.webSearch.apiKey",
+    inactiveSecretPaths: [
+      "plugins.entries.aimlapi.config.webSearch.apiKey",
+      "tools.web.search.aimlapi.apiKey",
+    ],
+    credentialScope: { kind: "scoped", key: "aimlapi" },
+  },
+  {
     pluginId: "brave",
     id: "brave",
     label: "Brave Search",

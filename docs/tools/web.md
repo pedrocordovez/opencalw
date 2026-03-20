@@ -1,5 +1,5 @@
 ---
-summary: "Web search + fetch tools (Brave, Firecrawl, Gemini, Grok, Kimi, Perplexity, and Tavily providers)"
+summary: "Web search + fetch tools (AI/ML API, Brave, Firecrawl, Gemini, Grok, Kimi, Perplexity, and Tavily providers)"
 read_when:
   - You want to enable web_search or web_fetch
   - You need provider API key setup
@@ -33,6 +33,7 @@ See [Brave Search setup](/tools/brave-search), [Perplexity Search setup](/tools/
 
 | Provider                  | Result shape                       | Provider-specific filters                                    | Notes                                                                          | API key                                     |
 | ------------------------- | ---------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------ | ------------------------------------------- |
+| **AI/ML API**             | AI-synthesized answers + citations | `freshness`, date range, `domain_filter`                     | Best with `perplexity/sonar` or `perplexity/sonar-pro`                         | `AIMLAPI_API_KEY`                           |
 | **Brave Search API**      | Structured results with snippets   | `country`, `language`, `ui_lang`, time                       | Supports Brave `llm-context` mode                                              | `BRAVE_API_KEY`                             |
 | **Firecrawl Search**      | Structured results with snippets   | Use `firecrawl_search` for Firecrawl-specific search options | Best for pairing search with Firecrawl scraping/extraction                     | `FIRECRAWL_API_KEY`                         |
 | **Gemini**                | AI-synthesized answers + citations | —                                                            | Uses Google Search grounding                                                   | `GEMINI_API_KEY`                            |
@@ -46,12 +47,13 @@ See [Brave Search setup](/tools/brave-search), [Perplexity Search setup](/tools/
 The table above is alphabetical. If no `provider` is explicitly set, runtime auto-detection checks providers in this order:
 
 1. **Brave** — `BRAVE_API_KEY` env var or `plugins.entries.brave.config.webSearch.apiKey`
-2. **Gemini** — `GEMINI_API_KEY` env var or `plugins.entries.google.config.webSearch.apiKey`
-3. **Grok** — `XAI_API_KEY` env var or `plugins.entries.xai.config.webSearch.apiKey`
-4. **Kimi** — `KIMI_API_KEY` / `MOONSHOT_API_KEY` env var or `plugins.entries.moonshot.config.webSearch.apiKey`
-5. **Perplexity** — `PERPLEXITY_API_KEY`, `OPENROUTER_API_KEY`, or `plugins.entries.perplexity.config.webSearch.apiKey`
-6. **Firecrawl** — `FIRECRAWL_API_KEY` env var or `plugins.entries.firecrawl.config.webSearch.apiKey`
-7. **Tavily** — `TAVILY_API_KEY` env var or `plugins.entries.tavily.config.webSearch.apiKey`
+2. **AI/ML API** — `AIMLAPI_API_KEY` env var or `plugins.entries.aimlapi.config.webSearch.apiKey`
+3. **Gemini** — `GEMINI_API_KEY` env var or `plugins.entries.google.config.webSearch.apiKey`
+4. **Grok** — `XAI_API_KEY` env var or `plugins.entries.xai.config.webSearch.apiKey`
+5. **Kimi** — `KIMI_API_KEY` / `MOONSHOT_API_KEY` env var or `plugins.entries.moonshot.config.webSearch.apiKey`
+6. **Perplexity** — `PERPLEXITY_API_KEY`, `OPENROUTER_API_KEY`, or `plugins.entries.perplexity.config.webSearch.apiKey`
+7. **Firecrawl** — `FIRECRAWL_API_KEY` env var or `plugins.entries.firecrawl.config.webSearch.apiKey`
+8. **Tavily** — `TAVILY_API_KEY` env var or `plugins.entries.tavily.config.webSearch.apiKey`
 
 If no keys are found, it falls back to Brave (you'll get a missing-key error prompting you to configure one).
 
@@ -64,6 +66,14 @@ Runtime SecretRef behavior:
 ## Setting up web search
 
 Use `openclaw configure --section web` to set up your API key and choose a provider.
+
+### AI/ML API Search
+
+1. Create an account at [aimlapi.com](https://aimlapi.com)
+2. Generate an API key in the dashboard
+3. Run `openclaw configure --section web` to store the key in config, or set `AIMLAPI_API_KEY` in your environment.
+
+For the smoothest results, keep the default model (`perplexity/sonar-pro`) or use `perplexity/sonar`.
 
 ### Brave Search
 
@@ -94,6 +104,7 @@ See [Perplexity Search API Docs](https://docs.perplexity.ai/guides/search-quicks
 
 **Via config:** run `openclaw configure --section web`. It stores the key under the provider-specific config path:
 
+- AI/ML API: `plugins.entries.aimlapi.config.webSearch.apiKey`
 - Brave: `plugins.entries.brave.config.webSearch.apiKey`
 - Firecrawl: `plugins.entries.firecrawl.config.webSearch.apiKey`
 - Gemini: `plugins.entries.google.config.webSearch.apiKey`
@@ -104,8 +115,11 @@ See [Perplexity Search API Docs](https://docs.perplexity.ai/guides/search-quicks
 
 All of these fields also support SecretRef objects.
 
+Legacy `tools.web.search.<provider>.*` paths still load through a compatibility shim for one release, including `tools.web.search.aimlapi.*`, but they should not be used in new configs.
+
 **Via environment:** set provider env vars in the Gateway process environment:
 
+- AI/ML API: `AIMLAPI_API_KEY`
 - Brave: `BRAVE_API_KEY`
 - Firecrawl: `FIRECRAWL_API_KEY`
 - Gemini: `GEMINI_API_KEY`
@@ -117,6 +131,34 @@ All of these fields also support SecretRef objects.
 For a gateway install, put these in `~/.openclaw/.env` (or your service environment). See [Env vars](/help/faq#how-does-openclaw-load-environment-variables).
 
 ### Config examples
+
+**AI/ML API Search:**
+
+```json5
+{
+  plugins: {
+    entries: {
+      aimlapi: {
+        config: {
+          webSearch: {
+            apiKey: "aiml-...", // optional if AIMLAPI_API_KEY is set
+            baseUrl: "https://api.aimlapi.com/v1",
+            model: "perplexity/sonar-pro",
+          },
+        },
+      },
+    },
+  },
+  tools: {
+    web: {
+      search: {
+        enabled: true,
+        provider: "aimlapi",
+      },
+    },
+  },
+}
+```
 
 **Brave Search:**
 
@@ -355,6 +397,7 @@ Search the web using your configured provider.
 
 - `tools.web.search.enabled` must not be `false` (default: enabled)
 - API key for your chosen provider:
+  - **AI/ML API**: `AIMLAPI_API_KEY` or `plugins.entries.aimlapi.config.webSearch.apiKey`
   - **Brave**: `BRAVE_API_KEY` or `plugins.entries.brave.config.webSearch.apiKey`
   - **Firecrawl**: `FIRECRAWL_API_KEY` or `plugins.entries.firecrawl.config.webSearch.apiKey`
   - **Gemini**: `GEMINI_API_KEY` or `plugins.entries.google.config.webSearch.apiKey`

@@ -102,6 +102,18 @@ describe("setupSearch", () => {
     expect(result.plugins?.entries?.perplexity?.enabled).toBe(true);
   });
 
+  it("sets provider and key for aimlapi", async () => {
+    const cfg: OpenClawConfig = {};
+    const { prompter } = createPrompter({
+      selectValue: "aimlapi",
+      textValue: "aiml-test-key",
+    });
+    const result = await setupSearch(cfg, runtime, prompter);
+    expect(result.tools?.web?.search?.provider).toBe("aimlapi");
+    expect(result.tools?.web?.search?.aimlapi?.apiKey).toBe("aiml-test-key");
+    expect(result.tools?.web?.search?.enabled).toBe(true);
+  });
+
   it("sets provider and key for brave", async () => {
     const cfg: OpenClawConfig = {};
     const { prompter } = createPrompter({
@@ -429,10 +441,11 @@ describe("setupSearch", () => {
     expect(pluginWebSearchApiKey(result, "brave")).toBe("BSA-plain");
   });
 
-  it("exports all 7 providers in SEARCH_PROVIDER_OPTIONS", () => {
-    expect(SEARCH_PROVIDER_OPTIONS).toHaveLength(7);
+  it("exports all 8 providers in SEARCH_PROVIDER_OPTIONS", () => {
+    expect(SEARCH_PROVIDER_OPTIONS).toHaveLength(8);
     const values = SEARCH_PROVIDER_OPTIONS.map((e) => e.value);
     expect(values).toEqual([
+      "aimlapi",
       "brave",
       "gemini",
       "grok",

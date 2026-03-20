@@ -1,3 +1,4 @@
+import aimlapiPlugin from "../../../extensions/aimlapi/index.js";
 import amazonBedrockPlugin from "../../../extensions/amazon-bedrock/index.js";
 import anthropicPlugin from "../../../extensions/anthropic/index.js";
 import bravePlugin from "../../../extensions/brave/index.js";
@@ -80,6 +81,7 @@ type PluginRegistrationContractEntry = {
 };
 
 const bundledWebSearchPlugins: Array<RegistrablePlugin & { credentialValue: unknown }> = [
+  { ...aimlapiPlugin, credentialValue: "aiml-test" },
   { ...bravePlugin, credentialValue: "BSA-test" },
   { ...firecrawlPlugin, credentialValue: "fc-test" },
   { ...googlePlugin, credentialValue: "AIza-test" },
@@ -354,6 +356,7 @@ export const imageGenerationProviderContractRegistry: ImageGenerationProviderCon
   createLazyArrayView(loadImageGenerationProviderContractRegistry);
 
 const bundledProviderPlugins = dedupePlugins([
+  aimlapiPlugin,
   amazonBedrockPlugin,
   anthropicPlugin,
   byteplusPlugin,
