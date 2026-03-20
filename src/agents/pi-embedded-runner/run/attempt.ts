@@ -36,6 +36,7 @@ import { isReasoningTagProvider } from "../../../utils/provider-utils.js";
 import { resolveOpenClawAgentDir } from "../../agent-paths.js";
 import { resolveSessionAgentIds } from "../../agent-scope.js";
 import { createAnthropicPayloadLogger } from "../../anthropic-payload-log.js";
+import { ensureAuthProfileStore } from "../../auth-profiles.js";
 import {
   analyzeBootstrapBudget,
   buildBootstrapPromptWarning,
@@ -53,8 +54,14 @@ import { ensureCustomApiRegistered } from "../../custom-api-registry.js";
 import { DEFAULT_CONTEXT_TOKENS } from "../../defaults.js";
 import { resolveOpenClawDocsPath } from "../../docs-path.js";
 import { isTimeoutError } from "../../failover-error.js";
+import {
+  resolveGigachatInsecureTlsOverride,
+  resolveGigachatAuthMode,
+  resolveGigachatAuthProfileMetadata,
+} from "../../gigachat-auth.js";
+import { createGigachatStreamFn } from "../../gigachat-stream.js";
 import { resolveImageSanitizationLimits } from "../../image-sanitization.js";
-import { resolveModelAuthMode } from "../../model-auth.js";
+import { getApiKeyForModel, resolveModelAuthMode } from "../../model-auth.js";
 import { resolveToolCallArgumentsEncoding } from "../../model-compat.js";
 import { normalizeProviderId, resolveDefaultModelForAgent } from "../../model-selection.js";
 import { supportsModelTools } from "../../model-tool-support.js";
@@ -220,6 +227,44 @@ function createYieldAbortedResponse(model: { api?: string; provider?: string; id
   return {
     async *[Symbol.asyncIterator]() {},
     result: async () => message,
+  };
+}
+export {
+  resolveGigachatAuthProfileMetadata,
+  resolveGigachatInsecureTlsOverride,
+} from "../../gigachat-auth.js";
+
+export async function resolveGigachatApiKeyForRun(params: {
+  model: EmbeddedRunAttemptParams["model"];
+  config?: OpenClawConfig;
+  authProfileId?: string;
+  agentDir?: string;
+  authStorage: Pick<EmbeddedRunAttemptParams["authStorage"], "getApiKey">;
+}): Promise<{ apiKey?: string; authProfileId?: string }> {
+  const runtimeApiKey = await params.authStorage.getApiKey(params.model.provider);
+  let resolvedApiKey = runtimeApiKey ?? undefined;
+  let resolvedAuthProfileId = params.authProfileId?.trim() || undefined;
+
+  if (!resolvedApiKey || !resolvedAuthProfileId) {
+    try {
+      const resolvedAuth = await getApiKeyForModel({
+        model: params.model,
+        cfg: params.config,
+        profileId: params.authProfileId,
+        agentDir: params.agentDir,
+      });
+      resolvedApiKey ??= resolvedAuth.apiKey ?? undefined;
+      resolvedAuthProfileId ||= resolvedAuth.profileId?.trim() || undefined;
+    } catch (error) {
+      if (!resolvedApiKey) {
+        throw error;
+      }
+    }
+  }
+
+  return {
+    apiKey: resolvedApiKey,
+    authProfileId: resolvedAuthProfileId,
   };
 }
 
@@ -1277,7 +1322,7 @@ export function prependSystemPromptAddition(params: {
 
 /** Build runtime context passed into context-engine afterTurn hooks. */
 export function buildAfterTurnRuntimeContext(params: {
-  attempt: Pick<
+  attempt?: Pick<
     EmbeddedRunAttemptParams,
     | "sessionKey"
     | "messageChannel"
@@ -1302,28 +1347,36 @@ export function buildAfterTurnRuntimeContext(params: {
   workspaceDir: string;
   agentDir: string;
 }): Partial<CompactEmbeddedPiSessionParams> {
+  const attempt = params.attempt;
+  if (!attempt) {
+    return {
+      workspaceDir: params.workspaceDir,
+      agentDir: params.agentDir,
+    };
+  }
+
   return buildEmbeddedCompactionRuntimeContext({
-    sessionKey: params.attempt.sessionKey,
-    messageChannel: params.attempt.messageChannel,
-    messageProvider: params.attempt.messageProvider,
-    agentAccountId: params.attempt.agentAccountId,
-    currentChannelId: params.attempt.currentChannelId,
-    currentThreadTs: params.attempt.currentThreadTs,
-    currentMessageId: params.attempt.currentMessageId,
-    authProfileId: params.attempt.authProfileId,
+    sessionKey: attempt.sessionKey,
+    messageChannel: attempt.messageChannel,
+    messageProvider: attempt.messageProvider,
+    agentAccountId: attempt.agentAccountId,
+    currentChannelId: attempt.currentChannelId,
+    currentThreadTs: attempt.currentThreadTs,
+    currentMessageId: attempt.currentMessageId,
+    authProfileId: attempt.authProfileId,
     workspaceDir: params.workspaceDir,
     agentDir: params.agentDir,
-    config: params.attempt.config,
-    skillsSnapshot: params.attempt.skillsSnapshot,
-    senderIsOwner: params.attempt.senderIsOwner,
-    senderId: params.attempt.senderId,
-    provider: params.attempt.provider,
-    modelId: params.attempt.modelId,
-    thinkLevel: params.attempt.thinkLevel,
-    reasoningLevel: params.attempt.reasoningLevel,
-    bashElevated: params.attempt.bashElevated,
-    extraSystemPrompt: params.attempt.extraSystemPrompt,
-    ownerNumbers: params.attempt.ownerNumbers,
+    config: attempt.config,
+    skillsSnapshot: attempt.skillsSnapshot,
+    senderIsOwner: attempt.senderIsOwner,
+    senderId: attempt.senderId,
+    provider: attempt.provider,
+    modelId: attempt.modelId,
+    thinkLevel: attempt.thinkLevel,
+    reasoningLevel: attempt.reasoningLevel,
+    bashElevated: attempt.bashElevated,
+    extraSystemPrompt: attempt.extraSystemPrompt,
+    ownerNumbers: attempt.ownerNumbers,
   });
 }
 
@@ -1954,6 +2007,42 @@ export async function runEmbeddedAttempt(
         });
         activeSession.agent.streamFn = ollamaStreamFn;
         ensureCustomApiRegistered(params.model.api, ollamaStreamFn);
+      } else if (normalizeProviderId(params.provider) === "gigachat") {
+        const providerConfig = params.config?.models?.providers?.[params.provider];
+        const baseUrl =
+          (typeof providerConfig?.baseUrl === "string" ? providerConfig.baseUrl : undefined) ??
+          (typeof params.model.baseUrl === "string" ? params.model.baseUrl : undefined) ??
+          process.env.GIGACHAT_BASE_URL?.trim() ??
+          "https://gigachat.devices.sberbank.ru/api/v1";
+        const resolvedGigachatAuth = await resolveGigachatApiKeyForRun({
+          model: params.model,
+          config: params.config,
+          authProfileId: params.authProfileId,
+          agentDir,
+          authStorage: params.authStorage,
+        });
+
+        // Read GigaChat-specific config from auth profile credential metadata.
+        const gigachatStore = ensureAuthProfileStore(agentDir, { allowKeychainPrompt: false });
+        const gigachatMeta = resolveGigachatAuthProfileMetadata(
+          gigachatStore,
+          resolvedGigachatAuth.authProfileId,
+          {
+            allowDefaultProfileFallback: Boolean(resolvedGigachatAuth.authProfileId),
+          },
+        );
+
+        const gigachatStreamFn = createGigachatStreamFn({
+          baseUrl,
+          authMode: resolveGigachatAuthMode({
+            metadata: gigachatMeta,
+            apiKey: resolvedGigachatAuth.apiKey,
+            authProfileId: resolvedGigachatAuth.authProfileId,
+          }),
+          insecureTls: resolveGigachatInsecureTlsOverride(gigachatMeta),
+          scope: gigachatMeta?.scope,
+        });
+        activeSession.agent.streamFn = gigachatStreamFn;
       } else if (params.model.api === "openai-responses" && params.provider === "openai") {
         const wsApiKey = await params.authStorage.getApiKey(params.provider);
         if (wsApiKey) {

@@ -27,7 +27,10 @@ import {
   resolveInboundDebounceMs,
 } from "openclaw/plugin-sdk/reply-runtime";
 import { buildCommandsPaginationKeyboard } from "openclaw/plugin-sdk/reply-runtime";
-import { formatModelsAvailableHeader } from "openclaw/plugin-sdk/reply-runtime";
+import {
+  buildConfiguredModelsProviderData,
+  formatModelsAvailableHeader,
+} from "openclaw/plugin-sdk/reply-runtime";
 import { resolveStoredModelOverride } from "openclaw/plugin-sdk/reply-runtime";
 import { buildCommandsMessagePaginated } from "openclaw/plugin-sdk/reply-runtime";
 import { resolveAgentRoute } from "openclaw/plugin-sdk/routing";
@@ -1339,11 +1342,15 @@ export const registerTelegramHandlers = ({
           resolvedThreadId,
           senderId,
         });
-        const modelData = await telegramDeps.buildModelsProviderData(
+        const configuredModelData = buildConfiguredModelsProviderData(
           runtimeCfg,
           sessionState.agentId,
         );
-        const { byProvider, providers } = modelData;
+        let modelData = await telegramDeps.buildModelsProviderData(
+          runtimeCfg,
+          sessionState.agentId,
+        );
+        let { byProvider, providers } = modelData;
 
         const editMessageWithButtons = async (
           text: string,
@@ -1431,11 +1438,31 @@ export const registerTelegramHandlers = ({
         }
 
         if (modelCallback.type === "select") {
-          const selection = resolveModelSelection({
+          let selection = resolveModelSelection({
             callback: modelCallback,
-            providers,
-            byProvider,
+            providers: configuredModelData.providers,
+            byProvider: configuredModelData.byProvider,
           });
+          let selectionAllowed =
+            selection.kind === "resolved" &&
+            Boolean(configuredModelData.byProvider.get(selection.provider)?.has(selection.model));
+
+          if (!selectionAllowed || selection.kind !== "resolved") {
+            modelData = await telegramDeps.buildModelsProviderData(
+              runtimeCfg,
+              sessionState.agentId,
+            );
+            ({ byProvider, providers } = modelData);
+            selection = resolveModelSelection({
+              callback: modelCallback,
+              providers,
+              byProvider,
+            });
+            selectionAllowed =
+              selection.kind === "resolved" &&
+              Boolean(byProvider.get(selection.provider)?.has(selection.model));
+          }
+
           if (selection.kind !== "resolved") {
             const providerInfos: ProviderInfo[] = providers.map((p) => ({
               id: p,
@@ -1449,8 +1476,7 @@ export const registerTelegramHandlers = ({
             return;
           }
 
-          const modelSet = byProvider.get(selection.provider);
-          if (!modelSet?.has(selection.model)) {
+          if (!selectionAllowed) {
             await editMessageWithButtons(
               `❌ Model "${selection.provider}/${selection.model}" is not allowed.`,
               [],
