@@ -15,7 +15,7 @@ import type {
 import {
   computeJobPreviousRunAtMs,
   computeJobNextRunAtMs,
-  hasSkipNextReloadRepairRecompute,
+  consumeSkipNextReloadRepairRecompute,
   nextWakeAtMs,
   recomputeNextRunsForMaintenance,
   recordScheduleComputeError,
@@ -369,7 +369,7 @@ export function applyJobResult(
 
   const shouldDelete =
     job.schedule.kind === "at" && job.deleteAfterRun === true && result.status === "ok";
-  const skipImmediateScheduleRecompute = hasSkipNextReloadRepairRecompute(state, job.id);
+  const skipImmediateScheduleRecompute = consumeSkipNextReloadRepairRecompute(state, job.id);
 
   if (!shouldDelete) {
     if (job.schedule.kind === "at") {
@@ -444,6 +444,10 @@ export function applyJobResult(
           },
           "cron: applying error backoff",
         );
+      } else {
+        // Keep a future wake so we don't stall when the one-shot skip marker
+        // defers immediate schedule recompute after reload repair.
+        job.state.nextRunAtMs = result.endedAt + backoff;
       }
     } else if (job.enabled) {
       if (!skipImmediateScheduleRecompute) {
@@ -470,6 +474,10 @@ export function applyJobResult(
         } else {
           job.state.nextRunAtMs = naturalNext;
         }
+      } else if (job.state.nextRunAtMs === undefined) {
+        // Keep timer progress when immediate recompute is deferred by the
+        // reload-repair skip marker.
+        job.state.nextRunAtMs = result.endedAt + MIN_REFIRE_GAP_MS;
       }
     } else {
       job.state.nextRunAtMs = undefined;

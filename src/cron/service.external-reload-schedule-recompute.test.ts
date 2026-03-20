@@ -396,4 +396,64 @@ describe("forceReload repairs externally changed cron schedules", () => {
     expect(persistedJob?.state?.nextRunAtMs).toBeUndefined();
     expect(persistedJob?.state?.lastStatus).toBe("ok");
   });
+
+  it("keeps one-shot terminal disable state when manual force-run reloads unchanged store", async () => {
+    const store = await makeStorePath();
+    let nowMs = Date.parse("2026-03-19T01:44:00.000Z");
+    const jobId = "manual-run-at-terminal-state";
+    const scheduledAtMs = nowMs + 60_000;
+
+    const createJob = (): CronJob => ({
+      id: jobId,
+      name: "manual run at terminal state",
+      enabled: true,
+      createdAtMs: Date.parse("2026-03-18T00:30:00.000Z"),
+      updatedAtMs: Date.parse("2026-03-19T01:44:00.000Z"),
+      schedule: { kind: "at", at: new Date(scheduledAtMs).toISOString() },
+      sessionTarget: "isolated",
+      wakeMode: "next-heartbeat",
+      payload: { kind: "agentTurn", message: "tick" },
+      state: {
+        nextRunAtMs: scheduledAtMs,
+      },
+    });
+
+    await writeCronStoreSnapshot({
+      storePath: store.storePath,
+      jobs: [createJob()],
+    });
+
+    const state = createCronServiceState({
+      cronEnabled: true,
+      storePath: store.storePath,
+      log: noopLogger,
+      nowMs: () => nowMs,
+      enqueueSystemEvent: vi.fn(),
+      requestHeartbeatNow: vi.fn(),
+      runIsolatedAgentJob: vi.fn(async () => {
+        nowMs += 500;
+        return { status: "ok" as const, summary: "done" };
+      }),
+    });
+
+    const result = await run(state, jobId, "force");
+    expect(result).toEqual({ ok: true, ran: true });
+
+    const merged = state.store?.jobs.find((job) => job.id === jobId);
+    expect(merged?.enabled).toBe(false);
+    expect(merged?.state.nextRunAtMs).toBeUndefined();
+    expect(merged?.state.lastStatus).toBe("ok");
+
+    const persisted = JSON.parse(await fs.readFile(store.storePath, "utf8")) as {
+      jobs?: Array<{
+        id: string;
+        enabled?: boolean;
+        state?: { nextRunAtMs?: number; lastStatus?: string };
+      }>;
+    };
+    const persistedJob = persisted.jobs?.find((job) => job.id === jobId);
+    expect(persistedJob?.enabled).toBe(false);
+    expect(persistedJob?.state?.nextRunAtMs).toBeUndefined();
+    expect(persistedJob?.state?.lastStatus).toBe("ok");
+  });
 });

@@ -47,12 +47,34 @@ export type CronListPageResult = {
   hasMore: boolean;
   nextOffset: number | null;
 };
+
+function schedulesEqual(a: CronJob["schedule"], b: CronJob["schedule"]): boolean {
+  if (a.kind !== b.kind) {
+    return false;
+  }
+  if (a.kind === "at" && b.kind === "at") {
+    return a.at === b.at;
+  }
+  if (a.kind === "every" && b.kind === "every") {
+    return a.everyMs === b.everyMs && a.anchorMs === b.anchorMs;
+  }
+  if (a.kind === "cron" && b.kind === "cron") {
+    return a.expr === b.expr && a.tz === b.tz && a.staggerMs === b.staggerMs;
+  }
+  return false;
+}
+
 function mergeManualRunSnapshotAfterReload(params: {
   state: CronServiceState;
   jobId: string;
   snapshot: {
+    enabled: boolean;
     updatedAtMs: number;
     state: CronJob["state"];
+  } | null;
+  baseline: {
+    enabled: boolean;
+    schedule: CronJob["schedule"];
   } | null;
   removed: boolean;
 }) {
@@ -74,6 +96,10 @@ function mergeManualRunSnapshotAfterReload(params: {
   const preservedNextRunAtMs = reloaded.state.nextRunAtMs;
   const preservedScheduleErrorCount = reloaded.state.scheduleErrorCount;
   const preservedScheduleErrorText = reloaded.state.lastError;
+  const externalScheduleOrEnabledChanged =
+    params.baseline !== null &&
+    (preservedEnabled !== params.baseline.enabled ||
+      !schedulesEqual(reloaded.schedule, params.baseline.schedule));
 
   reloaded.updatedAtMs = Math.max(reloaded.updatedAtMs, params.snapshot.updatedAtMs);
   reloaded.state = {
@@ -81,13 +107,18 @@ function mergeManualRunSnapshotAfterReload(params: {
     ...params.snapshot.state,
   };
 
-  // Keep externally reloaded schedule/enable repairs even when a manual run
-  // snapshot was captured before forceReload.
-  reloaded.enabled = preservedEnabled;
-  reloaded.state.nextRunAtMs = preservedNextRunAtMs;
-  if (preservedScheduleErrorCount !== undefined) {
-    reloaded.state.scheduleErrorCount = preservedScheduleErrorCount;
-    reloaded.state.lastError = preservedScheduleErrorText;
+  // Only preserve reload-derived schedule/enable repairs when the underlying
+  // schedule or enabled flag was externally changed while the manual run was executing.
+  // Otherwise, keep the manual-run terminal state (e.g. one-shot disable on success).
+  if (externalScheduleOrEnabledChanged) {
+    reloaded.enabled = preservedEnabled;
+    reloaded.state.nextRunAtMs = preservedNextRunAtMs;
+    if (preservedScheduleErrorCount !== undefined) {
+      reloaded.state.scheduleErrorCount = preservedScheduleErrorCount;
+      reloaded.state.lastError = preservedScheduleErrorText;
+    }
+  } else {
+    reloaded.enabled = params.snapshot.enabled;
   }
 }
 
@@ -534,8 +565,15 @@ async function finishPreparedManualRun(
     const postRunSnapshot = shouldDelete
       ? null
       : {
+          enabled: job.enabled,
           updatedAtMs: job.updatedAtMs,
           state: structuredClone(job.state),
+        };
+    const postRunBaseline = shouldDelete
+      ? null
+      : {
+          enabled: executionJob.enabled,
+          schedule: structuredClone(executionJob.schedule),
         };
     const postRunRemoved = shouldDelete;
     // Isolated Telegram send can persist target writeback directly to disk.
@@ -545,6 +583,7 @@ async function finishPreparedManualRun(
       state,
       jobId,
       snapshot: postRunSnapshot,
+      baseline: postRunBaseline,
       removed: postRunRemoved,
     });
     recomputeNextRunsForMaintenance(state, { recomputeExpired: true });
