@@ -45,6 +45,10 @@ Use this format when adding entries:
 
 ## Listed plugins
 
+- **Apify** — Scrape data from any website with 20,000+ ready-made scrapers. Let your agent extract data from Instagram, Facebook, TikTok, YouTube, Google Maps, Google Search, e-commerce sites, and more — just by asking.
+  npm: `@apify/apify-openclaw-plugin`
+  repo: `https://github.com/apify/apify-openclaw-plugin`
+  install: `openclaw plugins install @apify/apify-openclaw-plugin`
 - **openclaw-dingtalk** — The OpenClaw DingTalk channel plugin enables the integration of enterprise robots using the Stream mode. It supports text, images and file messages via any DingTalk client.
   npm: `@largezhou/ddingtalk`
   repo: `https://github.com/largezhou/openclaw-dingtalk`
