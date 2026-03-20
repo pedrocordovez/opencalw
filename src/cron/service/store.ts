@@ -15,6 +15,25 @@ async function getFileMtimeMs(path: string): Promise<number | null> {
   }
 }
 
+function resolveExternalRepairComputeBaseMs(params: {
+  nowMs: number;
+  reloadedUpdatedAtMs: number;
+  previousUpdatedAtMs: number;
+}): number {
+  const { nowMs, reloadedUpdatedAtMs, previousUpdatedAtMs } = params;
+  if (!Number.isFinite(reloadedUpdatedAtMs)) {
+    return nowMs;
+  }
+  const normalizedReloadedUpdatedAtMs = Math.max(0, Math.floor(reloadedUpdatedAtMs));
+  const normalizedPreviousUpdatedAtMs = Number.isFinite(previousUpdatedAtMs)
+    ? Math.max(0, Math.floor(previousUpdatedAtMs))
+    : Number.NEGATIVE_INFINITY;
+  if (normalizedReloadedUpdatedAtMs <= normalizedPreviousUpdatedAtMs) {
+    return nowMs;
+  }
+  return Math.min(nowMs, normalizedReloadedUpdatedAtMs);
+}
+
 function repairNextRunsAfterExternalReload(params: {
   state: CronServiceState;
   previousJobs: CronJob[] | undefined;
@@ -50,9 +69,14 @@ function repairNextRunsAfterExternalReload(params: {
     }
 
     skipRecomputeJobIds.delete(job.id);
+    const computeBaseMs = resolveExternalRepairComputeBaseMs({
+      nowMs: now,
+      reloadedUpdatedAtMs: job.updatedAtMs,
+      previousUpdatedAtMs: previous.updatedAtMs,
+    });
     let nextRunAtMs: number | undefined;
     try {
-      nextRunAtMs = job.enabled ? computeJobNextRunAtMs(job, now) : undefined;
+      nextRunAtMs = job.enabled ? computeJobNextRunAtMs(job, computeBaseMs) : undefined;
       if (job.state.scheduleErrorCount !== undefined) {
         job.state.scheduleErrorCount = undefined;
         changed = true;
@@ -78,6 +102,7 @@ function repairNextRunsAfterExternalReload(params: {
         jobId: job.id,
         scheduleChanged,
         enabledChanged,
+        computeBaseMs,
         nextRunAtMs: job.state.nextRunAtMs,
       },
       "cron: repaired nextRunAtMs after external reload",
