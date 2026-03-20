@@ -54,6 +54,7 @@ function createHandlerHarness() {
           replyOptions: {},
           markDispatchIdle: vi.fn(),
         }),
+        withReplyDispatcher: vi.fn(async (_dispatcher, fn) => await fn()),
         resolveHumanDelayConfig: vi.fn().mockReturnValue(undefined),
         dispatchReplyFromConfig: vi
           .fn()

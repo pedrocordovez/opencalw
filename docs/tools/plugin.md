@@ -332,6 +332,6 @@ See [Plugin manifest](/plugins/manifest) for the manifest file format.
 - [Building extensions](/plugins/building-extensions)
 - [Plugin bundles](/plugins/bundles)
 - [Plugin manifest](/plugins/manifest)
-- [Plugin agent tools](/plugins/agent-tools)
+- [Plugin agent tools](/tools/plugin#plugin-api-overview)
 - [Capability Cookbook](/tools/capability-cookbook)
 - [Community plugins](/plugins/community)

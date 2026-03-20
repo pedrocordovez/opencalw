@@ -86,11 +86,36 @@ describe("ensurePluginRegistryLoaded", () => {
     expect(mocks.loadOpenClawPlugins).toHaveBeenCalledTimes(2);
     expect(mocks.loadOpenClawPlugins).toHaveBeenNthCalledWith(
       1,
-      expect.objectContaining({ onlyPluginIds: ["telegram"], throwOnLoadError: true }),
+      expect.objectContaining({
+        config: expect.objectContaining({
+          channels: { telegram: { enabled: true } },
+          plugins: { enabled: true },
+        }),
+        workspaceDir: "/tmp/workspace",
+        logger: expect.objectContaining({
+          info: expect.any(Function),
+          warn: expect.any(Function),
+          error: expect.any(Function),
+          debug: expect.any(Function),
+        }),
+        onlyPluginIds: ["telegram"],
+        throwOnLoadError: true,
+      }),
     );
     expect(mocks.loadOpenClawPlugins).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
+        config: expect.objectContaining({
+          channels: { telegram: { enabled: true } },
+          plugins: { enabled: true },
+        }),
+        workspaceDir: "/tmp/workspace",
+        logger: expect.objectContaining({
+          info: expect.any(Function),
+          warn: expect.any(Function),
+          error: expect.any(Function),
+          debug: expect.any(Function),
+        }),
         onlyPluginIds: ["telegram", "slack"],
         throwOnLoadError: true,
       }),
