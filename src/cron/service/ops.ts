@@ -51,7 +51,6 @@ function mergeManualRunSnapshotAfterReload(params: {
   state: CronServiceState;
   jobId: string;
   snapshot: {
-    enabled: boolean;
     updatedAtMs: number;
     state: CronJob["state"];
   } | null;
@@ -71,9 +70,25 @@ function mergeManualRunSnapshotAfterReload(params: {
   if (!reloaded) {
     return;
   }
-  reloaded.enabled = params.snapshot.enabled;
-  reloaded.updatedAtMs = params.snapshot.updatedAtMs;
-  reloaded.state = params.snapshot.state;
+  const preservedEnabled = reloaded.enabled;
+  const preservedNextRunAtMs = reloaded.state.nextRunAtMs;
+  const preservedScheduleErrorCount = reloaded.state.scheduleErrorCount;
+  const preservedScheduleErrorText = reloaded.state.lastError;
+
+  reloaded.updatedAtMs = Math.max(reloaded.updatedAtMs, params.snapshot.updatedAtMs);
+  reloaded.state = {
+    ...reloaded.state,
+    ...params.snapshot.state,
+  };
+
+  // Keep externally reloaded schedule/enable repairs even when a manual run
+  // snapshot was captured before forceReload.
+  reloaded.enabled = preservedEnabled;
+  reloaded.state.nextRunAtMs = preservedNextRunAtMs;
+  if (preservedScheduleErrorCount !== undefined) {
+    reloaded.state.scheduleErrorCount = preservedScheduleErrorCount;
+    reloaded.state.lastError = preservedScheduleErrorText;
+  }
 }
 
 async function ensureLoadedForRead(state: CronServiceState) {
@@ -519,7 +534,6 @@ async function finishPreparedManualRun(
     const postRunSnapshot = shouldDelete
       ? null
       : {
-          enabled: job.enabled,
           updatedAtMs: job.updatedAtMs,
           state: structuredClone(job.state),
         };

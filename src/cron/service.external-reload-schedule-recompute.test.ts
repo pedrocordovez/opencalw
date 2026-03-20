@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import { setupCronServiceSuite, writeCronStoreSnapshot } from "./service.test-harness.js";
 import { recomputeNextRuns, recomputeNextRunsForMaintenance } from "./service/jobs.js";
+import { run } from "./service/ops.js";
 import { createCronServiceState } from "./service/state.js";
 import { ensureLoaded } from "./service/store.js";
 import type { CronJob } from "./types.js";
@@ -301,5 +302,98 @@ describe("forceReload repairs externally changed cron schedules", () => {
 
     recomputeNextRunsForMaintenance(state);
     expect(state.store?.jobs[0]?.state.scheduleErrorCount).toBe(2);
+  });
+
+  it("keeps forceReload repairs when manual-run snapshot is merged back", async () => {
+    const store = await makeStorePath();
+    let nowMs = Date.parse("2026-03-19T01:44:00.000Z");
+    const jobId = "manual-run-reload-merge";
+    const staleNextRunAtMs = Date.parse("2026-03-19T23:30:00.000Z");
+
+    const createJob = (params: {
+      expr: string;
+      enabled: boolean;
+      nextRunAtMs?: number;
+      lastStatus?: CronJob["state"]["lastStatus"];
+    }): CronJob => ({
+      id: jobId,
+      name: "manual run reload merge",
+      enabled: params.enabled,
+      createdAtMs: Date.parse("2026-03-18T00:30:00.000Z"),
+      updatedAtMs: Date.parse("2026-03-19T01:44:00.000Z"),
+      schedule: { kind: "cron", expr: params.expr, tz: "Asia/Shanghai", staggerMs: 0 },
+      sessionTarget: "isolated",
+      wakeMode: "next-heartbeat",
+      payload: { kind: "agentTurn", message: "tick" },
+      state: {
+        nextRunAtMs: params.nextRunAtMs,
+        lastStatus: params.lastStatus,
+      },
+    });
+
+    await writeCronStoreSnapshot({
+      storePath: store.storePath,
+      jobs: [
+        createJob({
+          expr: "30 23 * * *",
+          enabled: true,
+          nextRunAtMs: staleNextRunAtMs,
+        }),
+      ],
+    });
+
+    const runIsolatedAgentJob = vi.fn(async () => {
+      await writeCronStoreSnapshot({
+        storePath: store.storePath,
+        jobs: [
+          createJob({
+            expr: "30 8 * * *",
+            enabled: false,
+            nextRunAtMs: staleNextRunAtMs,
+            lastStatus: "error",
+          }),
+        ],
+      });
+      nowMs += 500;
+      return { status: "ok" as const, summary: "done" };
+    });
+
+    const state = createCronServiceState({
+      cronEnabled: true,
+      storePath: store.storePath,
+      log: noopLogger,
+      nowMs: () => nowMs,
+      enqueueSystemEvent: vi.fn(),
+      requestHeartbeatNow: vi.fn(),
+      runIsolatedAgentJob,
+    });
+
+    const result = await run(state, jobId, "force");
+    expect(result).toEqual({ ok: true, ran: true });
+    expect(runIsolatedAgentJob).toHaveBeenCalledTimes(1);
+
+    const merged = state.store?.jobs.find((job) => job.id === jobId);
+    expect(merged?.schedule).toEqual({
+      kind: "cron",
+      expr: "30 8 * * *",
+      tz: "Asia/Shanghai",
+      staggerMs: 0,
+    });
+    expect(merged?.enabled).toBe(false);
+    expect(merged?.state.nextRunAtMs).toBeUndefined();
+    expect(merged?.state.lastStatus).toBe("ok");
+    expect(merged?.state.lastRunAtMs).toBeDefined();
+
+    const persisted = JSON.parse(await fs.readFile(store.storePath, "utf8")) as {
+      jobs?: Array<{
+        id: string;
+        enabled?: boolean;
+        state?: { nextRunAtMs?: number; lastStatus?: string };
+      }>;
+    };
+    const persistedJob = persisted.jobs?.find((job) => job.id === jobId);
+    expect(persistedJob?.enabled).toBe(false);
+    expect(persistedJob?.state?.nextRunAtMs).toBeUndefined();
+    expect(persistedJob?.state?.lastStatus).toBe("ok");
   });
 });
