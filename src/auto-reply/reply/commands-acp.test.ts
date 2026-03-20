@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { discordPlugin } from "../../../extensions/discord/src/channel.js";
+import { feishuPlugin } from "../../../extensions/feishu/src/channel.js";
+import { telegramPlugin } from "../../../extensions/telegram/src/channel.js";
 import { AcpRuntimeError } from "../../acp/runtime/errors.js";
-import { setDefaultChannelPluginRegistryForTests } from "../../commands/channel-test-helpers.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import type { SessionBindingRecord } from "../../infra/outbound/session-binding-service.js";
+import { setActivePluginRegistry } from "../../plugins/runtime.js";
+import { createTestRegistry } from "../../test-utils/channel-plugins.js";
 import { INTERNAL_MESSAGE_CHANNEL } from "../../utils/message-channel.js";
 
 const hoisted = vi.hoisted(() => {
@@ -185,6 +189,19 @@ function createDiscordParams(commandBody: string, cfg: OpenClawConfig = baseCfg)
   return params;
 }
 
+function createDiscordDmParams(commandBody: string, cfg: OpenClawConfig = baseCfg) {
+  const params = buildCommandTestParams(commandBody, cfg, {
+    Provider: "discord",
+    Surface: "discord",
+    OriginatingChannel: "discord",
+    OriginatingTo: "user:1177378744822943744",
+    To: "slash:1177378744822943744",
+    AccountId: "default",
+  });
+  params.command.senderId = "user-1";
+  return params;
+}
+
 const defaultAcpSessionKey = "agent:codex:acp:s1";
 const defaultThreadId = "thread-1";
 
@@ -264,7 +281,9 @@ function createAcpThreadBinding(input: AcpBindInput): FakeBinding {
           channel: "discord" as const,
           accountId: input.conversation.accountId,
           conversationId: nextConversationId,
-          parentConversationId: "parent-1",
+          parentConversationId: /^user:/i.test(nextConversationId)
+            ? nextConversationId
+            : "parent-1",
         }
       : channel === "feishu"
         ? {
@@ -347,6 +366,10 @@ async function runDiscordAcpCommand(commandBody: string, cfg: OpenClawConfig = b
   return handleAcpCommand(createDiscordParams(commandBody, cfg), true);
 }
 
+async function runDiscordDmAcpCommand(commandBody: string, cfg: OpenClawConfig = baseCfg) {
+  return handleAcpCommand(createDiscordDmParams(commandBody, cfg), true);
+}
+
 async function runThreadAcpCommand(commandBody: string, cfg: OpenClawConfig = baseCfg) {
   return handleAcpCommand(createThreadParams(commandBody, cfg), true);
 }
@@ -396,7 +419,13 @@ async function runInternalAcpCommand(params: {
 
 describe("/acp command", () => {
   beforeEach(() => {
-    setDefaultChannelPluginRegistryForTests();
+    setActivePluginRegistry(
+      createTestRegistry([
+        { pluginId: "discord", source: "test", plugin: discordPlugin },
+        { pluginId: "telegram", source: "test", plugin: telegramPlugin },
+        { pluginId: "feishu", source: "test", plugin: feishuPlugin },
+      ]),
+    );
     acpManagerTesting.resetAcpSessionManagerForTests();
     hoisted.listAcpSessionEntriesMock.mockReset().mockResolvedValue([]);
     hoisted.callGatewayMock.mockReset().mockResolvedValue({ ok: true });
@@ -593,6 +622,40 @@ describe("/acp command", () => {
           channel: "telegram",
           accountId: "default",
           conversationId: "123456789",
+        }),
+      }),
+    );
+  });
+
+  it("binds Discord DM ACP spawns to the current DM for --thread here", async () => {
+    const result = await runDiscordDmAcpCommand("/acp spawn codex --thread here");
+
+    expect(result?.reply?.text).toContain("Spawned ACP session agent:codex:acp:");
+    expect(result?.reply?.text).toContain("Bound this thread to");
+    expect(hoisted.sessionBindingBindMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        placement: "current",
+        conversation: expect.objectContaining({
+          channel: "discord",
+          accountId: "default",
+          conversationId: "user:1177378744822943744",
+        }),
+      }),
+    );
+  });
+
+  it("binds Discord DM ACP spawns to the current DM for --thread auto", async () => {
+    const result = await runDiscordDmAcpCommand("/acp spawn codex --thread auto");
+
+    expect(result?.reply?.text).toContain("Spawned ACP session agent:codex:acp:");
+    expect(result?.reply?.text).toContain("Bound this thread to");
+    expect(hoisted.sessionBindingBindMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        placement: "current",
+        conversation: expect.objectContaining({
+          channel: "discord",
+          accountId: "default",
+          conversationId: "user:1177378744822943744",
         }),
       }),
     );

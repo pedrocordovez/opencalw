@@ -159,6 +159,7 @@ Docs: https://docs.openclaw.ai
 - WhatsApp: stabilize inbound monitor and setup tests (#50007) Thanks @joshavant.
 - Matrix: make onboarding status runtime-safe (#49995) Thanks @joshavant.
 - WhatsApp/active-listener: pin the active listener registry to a `globalThis` singleton so split WhatsApp bundle chunks share one listener map and outbound sends stop missing the registered session. (#47433) Thanks @clawdia67.
+- ACP/session routing: keep bound subagent completions and `sessions_send` announces on the originating Telegram topics and Feishu topic chats instead of falling back to malformed generic targets.
 
 ### Breaking
 

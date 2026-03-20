@@ -56,6 +56,9 @@ const installRegistry = async () => {
             blurb: "Discord test stub.",
           },
           capabilities: { chatTypes: ["direct", "channel", "thread"] },
+          messaging: {
+            resolveSessionTarget: ({ id }: { id: string }) => `channel:${id}`,
+          },
           config: {
             listAccountIds: () => ["default"],
             resolveAccount: () => ({}),
@@ -76,6 +79,28 @@ const installRegistry = async () => {
             preferSessionLookupForAnnounceTarget: true,
           },
           capabilities: { chatTypes: ["direct", "group"] },
+          config: {
+            listAccountIds: () => ["default"],
+            resolveAccount: () => ({}),
+          },
+        },
+      },
+      {
+        pluginId: "feishu",
+        source: "test",
+        plugin: {
+          id: "feishu",
+          meta: {
+            id: "feishu",
+            label: "Feishu",
+            selectionLabel: "Feishu",
+            docsPath: "/channels/feishu",
+            blurb: "Feishu test stub.",
+          },
+          capabilities: { chatTypes: ["direct", "group", "thread"] },
+          messaging: {
+            normalizeTarget: (raw: string) => raw.replace(/^(group|channel):/i, ""),
+          },
           config: {
             listAccountIds: () => ["default"],
             resolveAccount: () => ({}),
@@ -253,6 +278,20 @@ describe("resolveAnnounceTarget", () => {
     const first = callGatewayMock.mock.calls[0]?.[0] as { method?: string } | undefined;
     expect(first).toBeDefined();
     expect(first?.method).toBe("sessions.list");
+  });
+
+  it("keeps Feishu topic announce targets on the base chat without requiring sessions.list", async () => {
+    const target = await resolveAnnounceTarget({
+      sessionKey: "agent:main:feishu:group:oc_group_chat:topic:om_topic_root:sender:ou_sender_1",
+      displayKey: "agent:main:feishu:group:oc_group_chat:topic:om_topic_root:sender:ou_sender_1",
+    });
+
+    expect(target).toEqual({
+      channel: "feishu",
+      to: "oc_group_chat",
+      threadId: "om_topic_root",
+    });
+    expect(callGatewayMock).not.toHaveBeenCalled();
   });
 });
 

@@ -890,6 +890,41 @@ export const feishuPlugin: ChannelPlugin<ResolvedFeishuAccount> = {
   setupWizard: feishuSetupWizard,
   messaging: {
     normalizeTarget: (raw) => normalizeFeishuTarget(raw) ?? undefined,
+    resolveBoundDeliveryTarget: ({ binding }) => {
+      const metadata =
+        binding.metadata && typeof binding.metadata === "object"
+          ? (binding.metadata as Record<string, unknown>)
+          : undefined;
+      const deliveryTo =
+        typeof metadata?.deliveryTo === "string"
+          ? metadata.deliveryTo.trim() || undefined
+          : undefined;
+      const deliveryThreadId =
+        typeof metadata?.deliveryThreadId === "string"
+          ? metadata.deliveryThreadId.trim() || undefined
+          : undefined;
+      if (deliveryTo) {
+        return {
+          to: deliveryTo,
+          ...(deliveryThreadId ? { threadId: deliveryThreadId } : {}),
+        };
+      }
+      const parsed = parseFeishuConversationId({
+        conversationId: binding.conversation.conversationId,
+        parentConversationId: binding.conversation.parentConversationId,
+      });
+      if (parsed?.topicId) {
+        return {
+          to: formatFeishuTarget(
+            binding.conversation.parentConversationId?.trim() || parsed.chatId,
+          ),
+          threadId: parsed.topicId,
+        };
+      }
+      return {
+        to: formatFeishuTarget(binding.conversation.conversationId),
+      };
+    },
     resolveOutboundSessionRoute: (params) => resolveFeishuOutboundSessionRoute(params),
     targetResolver: {
       looksLikeId: looksLikeFeishuId,

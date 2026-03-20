@@ -12,8 +12,11 @@ import * as heartbeatWake from "../infra/heartbeat-wake.js";
 import {
   __testing as sessionBindingServiceTesting,
   registerSessionBindingAdapter,
+  type SessionBindingCapabilities,
   type SessionBindingRecord,
 } from "../infra/outbound/session-binding-service.js";
+import { setActivePluginRegistry } from "../plugins/runtime.js";
+import { createTestRegistry } from "../test-utils/channel-plugins.js";
 import * as acpSpawnParentStream from "./acp-spawn-parent-stream.js";
 
 function createDefaultSpawnConfig(): OpenClawConfig {
@@ -99,12 +102,12 @@ function replaceSpawnConfig(next: OpenClawConfig): void {
   setRuntimeConfigSnapshot(hoisted.state.cfg);
 }
 
-function createSessionBindingCapabilities() {
+function createSessionBindingCapabilities(): SessionBindingCapabilities {
   return {
     adapterAvailable: true,
     bindSupported: true,
     unbindSupported: true,
-    placements: ["current", "child"] as const,
+    placements: ["current", "child"],
   };
 }
 
@@ -153,6 +156,135 @@ function expectResolvedIntroTextInBindMetadata(): void {
 
 describe("spawnAcpDirect", () => {
   beforeEach(() => {
+    setActivePluginRegistry(
+      createTestRegistry([
+        {
+          pluginId: "discord",
+          source: "test",
+          plugin: {
+            id: "discord",
+            meta: {
+              id: "discord",
+              label: "Discord",
+              selectionLabel: "Discord",
+              docsPath: "/channels/discord",
+              blurb: "Discord test stub.",
+            },
+            capabilities: { chatTypes: ["direct", "channel", "thread"] },
+            config: {
+              listAccountIds: () => ["default"],
+              resolveAccount: () => ({}),
+            },
+            messaging: {
+              resolveBoundDeliveryTarget: ({ binding }: { binding: SessionBindingRecord }) => {
+                const parentConversationId = binding.conversation.parentConversationId?.trim();
+                const metadata =
+                  binding.metadata && typeof binding.metadata === "object"
+                    ? binding.metadata
+                    : undefined;
+                const deliveryTo =
+                  typeof metadata?.deliveryTo === "string"
+                    ? metadata.deliveryTo.trim() || undefined
+                    : undefined;
+                const deliveryThreadId =
+                  typeof metadata?.deliveryThreadId === "string"
+                    ? metadata.deliveryThreadId.trim() || undefined
+                    : undefined;
+                if (
+                  parentConversationId &&
+                  parentConversationId !== binding.conversation.conversationId
+                ) {
+                  return {
+                    to: `channel:${binding.conversation.conversationId}`,
+                  };
+                }
+                if (deliveryTo) {
+                  return {
+                    to: deliveryTo,
+                    ...(deliveryThreadId ? { threadId: deliveryThreadId } : {}),
+                  };
+                }
+                return { to: `channel:${binding.conversation.conversationId}` };
+              },
+            },
+          },
+        },
+        {
+          pluginId: "telegram",
+          source: "test",
+          plugin: {
+            id: "telegram",
+            meta: {
+              id: "telegram",
+              label: "Telegram",
+              selectionLabel: "Telegram",
+              docsPath: "/channels/telegram",
+              blurb: "Telegram test stub.",
+            },
+            capabilities: { chatTypes: ["direct", "group", "thread"] },
+            config: {
+              listAccountIds: () => ["default"],
+              resolveAccount: () => ({}),
+            },
+            messaging: {
+              resolveBoundDeliveryTarget: ({ binding }: { binding: SessionBindingRecord }) => {
+                const conversationId = binding.conversation.conversationId.trim();
+                const topicMatch = conversationId.match(/^(.+):topic:(\d+)$/);
+                if (topicMatch?.[1] && topicMatch[2]) {
+                  return {
+                    to: `telegram:${topicMatch[1]}`,
+                    threadId: topicMatch[2],
+                  };
+                }
+                return { to: `telegram:${conversationId}` };
+              },
+            },
+          },
+        },
+        {
+          pluginId: "feishu",
+          source: "test",
+          plugin: {
+            id: "feishu",
+            meta: {
+              id: "feishu",
+              label: "Feishu",
+              selectionLabel: "Feishu",
+              docsPath: "/channels/feishu",
+              blurb: "Feishu test stub.",
+            },
+            capabilities: { chatTypes: ["direct", "channel", "thread"] },
+            config: {
+              listAccountIds: () => ["default"],
+              resolveAccount: () => ({}),
+            },
+            messaging: {
+              resolveBoundDeliveryTarget: ({ binding }: { binding: SessionBindingRecord }) => {
+                const metadata =
+                  binding.metadata && typeof binding.metadata === "object"
+                    ? binding.metadata
+                    : undefined;
+                const deliveryTo =
+                  typeof metadata?.deliveryTo === "string"
+                    ? metadata.deliveryTo.trim() || undefined
+                    : undefined;
+                const deliveryThreadId =
+                  typeof metadata?.deliveryThreadId === "string"
+                    ? metadata.deliveryThreadId.trim() || undefined
+                    : undefined;
+                if (deliveryTo) {
+                  return {
+                    to: deliveryTo,
+                    ...(deliveryThreadId ? { threadId: deliveryThreadId } : {}),
+                  };
+                }
+                return { to: binding.conversation.conversationId };
+              },
+            },
+          },
+        },
+      ]),
+    );
     replaceSpawnConfig(createDefaultSpawnConfig());
     hoisted.areHeartbeatsEnabledMock.mockReset().mockReturnValue(true);
 
@@ -179,8 +311,8 @@ describe("spawnAcpDirect", () => {
       metaCleared: false,
     });
     getAcpSessionManagerSpy.mockReset().mockReturnValue({
-      initializeSession: async (params) => await hoisted.initializeSessionMock(params),
-      closeSession: async (params) => await hoisted.closeSessionMock(params),
+      initializeSession: async (params: unknown) => await hoisted.initializeSessionMock(params),
+      closeSession: async (params: unknown) => await hoisted.closeSessionMock(params),
     } as unknown as ReturnType<typeof acpSessionManager.getAcpSessionManager>);
     hoisted.initializeSessionMock.mockReset().mockImplementation(async (argsUnknown: unknown) => {
       const args = argsUnknown as {
@@ -332,7 +464,6 @@ describe("spawnAcpDirect", () => {
         agentChannel: "discord",
         agentAccountId: "default",
         agentTo: "channel:parent-channel",
-        agentThreadId: "requester-thread",
       },
     );
 
@@ -360,7 +491,7 @@ describe("spawnAcpDirect", () => {
       .find((request) => request.method === "agent");
     expect(agentCall?.params?.sessionKey).toMatch(/^agent:codex:acp:/);
     expect(agentCall?.params?.to).toBe("channel:child-thread");
-    expect(agentCall?.params?.threadId).toBe("child-thread");
+    expect(agentCall?.params?.threadId).toBeUndefined();
     expect(agentCall?.params?.deliver).toBe(true);
     expect(hoisted.initializeSessionMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -375,6 +506,125 @@ describe("spawnAcpDirect", () => {
     expect(transcriptCalls).toHaveLength(2);
     expect(transcriptCalls[0]?.threadId).toBeUndefined();
     expect(transcriptCalls[1]?.threadId).toBe("child-thread");
+  });
+
+  it("reuses the current Discord thread for thread-bound ACP sessions", async () => {
+    hoisted.sessionBindingBindMock.mockImplementationOnce(
+      async (input: {
+        targetSessionKey: string;
+        conversation: { accountId: string; conversationId: string; parentConversationId?: string };
+        metadata?: Record<string, unknown>;
+      }) =>
+        createSessionBinding({
+          targetSessionKey: input.targetSessionKey,
+          conversation: {
+            channel: "discord",
+            accountId: input.conversation.accountId,
+            conversationId: input.conversation.conversationId,
+            parentConversationId: input.conversation.parentConversationId,
+          },
+          metadata: {
+            boundBy:
+              typeof input.metadata?.boundBy === "string" ? input.metadata.boundBy : "system",
+            agentId: "codex",
+          },
+        }),
+    );
+
+    const result = await spawnAcpDirect(
+      {
+        task: "Investigate flaky tests",
+        agentId: "codex",
+        mode: "session",
+        thread: true,
+      },
+      {
+        agentSessionKey: "agent:main:main",
+        agentChannel: "discord",
+        agentAccountId: "default",
+        agentTo: "channel:parent-channel",
+        agentThreadId: "requester-thread",
+      },
+    );
+
+    expect(result.status).toBe("accepted");
+    expect(hoisted.sessionBindingBindMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetKind: "session",
+        placement: "current",
+        conversation: expect.objectContaining({
+          channel: "discord",
+          accountId: "default",
+          conversationId: "requester-thread",
+          parentConversationId: "parent-channel",
+        }),
+      }),
+    );
+    const agentCall = hoisted.callGatewayMock.mock.calls
+      .map((call: unknown[]) => call[0] as { method?: string; params?: Record<string, unknown> })
+      .find((request) => request.method === "agent");
+    expect(agentCall?.params?.to).toBe("channel:requester-thread");
+    expect(agentCall?.params?.threadId).toBeUndefined();
+    expect(agentCall?.params?.deliver).toBe(true);
+  });
+
+  it("binds Discord DM ACP sessions to the current DM surface", async () => {
+    hoisted.sessionBindingBindMock.mockImplementationOnce(
+      async (input: {
+        targetSessionKey: string;
+        conversation: { accountId: string; conversationId: string; parentConversationId?: string };
+        metadata?: Record<string, unknown>;
+      }) =>
+        createSessionBinding({
+          targetSessionKey: input.targetSessionKey,
+          conversation: {
+            channel: "discord",
+            accountId: input.conversation.accountId,
+            conversationId: input.conversation.conversationId,
+            parentConversationId: input.conversation.parentConversationId,
+          },
+          metadata: {
+            ...input.metadata,
+            boundBy:
+              typeof input.metadata?.boundBy === "string" ? input.metadata.boundBy : "system",
+            agentId: "codex",
+          },
+        }),
+    );
+
+    const result = await spawnAcpDirect(
+      {
+        task: "Investigate flaky tests",
+        agentId: "codex",
+        mode: "session",
+        thread: true,
+      },
+      {
+        agentSessionKey: "agent:main:discord:direct:6098642967",
+        agentChannel: "discord",
+        agentAccountId: "default",
+        agentTo: "user:6098642967",
+      },
+    );
+
+    expect(result.status).toBe("accepted");
+    expect(hoisted.sessionBindingBindMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetKind: "session",
+        placement: "current",
+        conversation: expect.objectContaining({
+          channel: "discord",
+          accountId: "default",
+          conversationId: "user:6098642967",
+        }),
+      }),
+    );
+    const agentCall = hoisted.callGatewayMock.mock.calls
+      .map((call: unknown[]) => call[0] as { method?: string; params?: Record<string, unknown> })
+      .find((request) => request.method === "agent");
+    expect(agentCall?.params?.to).toBe("user:6098642967");
+    expect(agentCall?.params?.threadId).toBeUndefined();
+    expect(agentCall?.params?.deliver).toBe(true);
   });
 
   it("spawns Matrix thread-bound ACP sessions from top-level room targets", async () => {
@@ -1043,17 +1293,42 @@ describe("spawnAcpDirect", () => {
           },
         },
       },
-    });
+    } as OpenClawConfig);
     registerSessionBindingAdapter({
       channel: "telegram",
       accountId: "default",
-      capabilities: createSessionBindingCapabilities(),
+      capabilities: {
+        bindSupported: true,
+        unbindSupported: true,
+        placements: ["current"] as const,
+      },
       bind: async (input) => await hoisted.sessionBindingBindMock(input),
       listBySession: (targetSessionKey) =>
         hoisted.sessionBindingListBySessionMock(targetSessionKey),
       resolveByConversation: (ref) => hoisted.sessionBindingResolveByConversationMock(ref),
       unbind: async (input) => await hoisted.sessionBindingUnbindMock(input),
     });
+    hoisted.sessionBindingBindMock.mockImplementationOnce(
+      async (input: {
+        targetSessionKey: string;
+        conversation: { accountId: string; conversationId: string; parentConversationId?: string };
+        metadata?: Record<string, unknown>;
+      }) =>
+        createSessionBinding({
+          targetSessionKey: input.targetSessionKey,
+          conversation: {
+            channel: "telegram",
+            accountId: input.conversation.accountId,
+            conversationId: input.conversation.conversationId,
+            parentConversationId: input.conversation.parentConversationId,
+          },
+          metadata: {
+            boundBy:
+              typeof input.metadata?.boundBy === "string" ? input.metadata.boundBy : "system",
+            agentId: "codex",
+          },
+        }),
+    );
 
     const result = await spawnAcpDirect(
       {
@@ -1078,6 +1353,139 @@ describe("spawnAcpDirect", () => {
       .find((request) => request.method === "agent");
     expect(agentCall?.params?.deliver).toBe(true);
     expect(agentCall?.params?.channel).toBe("telegram");
+    expect(agentCall?.params?.to).toBe("telegram:-1003342490704");
+    expect(agentCall?.params?.threadId).toBe("2");
+  });
+
+  it("binds Telegram DM ACP sessions to the current DM conversation", async () => {
+    replaceSpawnConfig({
+      ...hoisted.state.cfg,
+      channels: {
+        ...hoisted.state.cfg.channels,
+        telegram: {
+          threadBindings: {
+            spawnAcpSessions: true,
+          },
+        },
+      },
+    } as OpenClawConfig);
+    registerSessionBindingAdapter({
+      channel: "telegram",
+      accountId: "default",
+      capabilities: {
+        bindSupported: true,
+        unbindSupported: true,
+        placements: ["current"] as const,
+      },
+      bind: async (input) => await hoisted.sessionBindingBindMock(input),
+      listBySession: (targetSessionKey) =>
+        hoisted.sessionBindingListBySessionMock(targetSessionKey),
+      resolveByConversation: (ref) => hoisted.sessionBindingResolveByConversationMock(ref),
+      unbind: async (input) => await hoisted.sessionBindingUnbindMock(input),
+    });
+    hoisted.sessionBindingBindMock.mockImplementationOnce(
+      async (input: {
+        targetSessionKey: string;
+        conversation: { accountId: string; conversationId: string; parentConversationId?: string };
+        metadata?: Record<string, unknown>;
+      }) =>
+        createSessionBinding({
+          targetSessionKey: input.targetSessionKey,
+          conversation: {
+            channel: "telegram",
+            accountId: input.conversation.accountId,
+            conversationId: input.conversation.conversationId,
+            parentConversationId: input.conversation.parentConversationId,
+          },
+          metadata: {
+            ...input.metadata,
+            boundBy:
+              typeof input.metadata?.boundBy === "string" ? input.metadata.boundBy : "system",
+            agentId: "codex",
+          },
+        }),
+    );
+
+    const result = await spawnAcpDirect(
+      {
+        task: "Investigate flaky tests",
+        agentId: "codex",
+        mode: "session",
+        thread: true,
+      },
+      {
+        agentSessionKey: "agent:main:telegram:direct:6098642967",
+        agentChannel: "telegram",
+        agentAccountId: "default",
+        agentTo: "telegram:6098642967",
+      },
+    );
+
+    expect(result.status).toBe("accepted");
+    expect(hoisted.sessionBindingBindMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        placement: "current",
+        conversation: expect.objectContaining({
+          channel: "telegram",
+          accountId: "default",
+          conversationId: "6098642967",
+        }),
+      }),
+    );
+    const agentCall = hoisted.callGatewayMock.mock.calls
+      .map((call: unknown[]) => call[0] as { method?: string; params?: Record<string, unknown> })
+      .find((request) => request.method === "agent");
+    expect(agentCall?.params?.deliver).toBe(true);
+    expect(agentCall?.params?.channel).toBe("telegram");
+    expect(agentCall?.params?.to).toBe("telegram:6098642967");
+    expect(agentCall?.params?.threadId).toBeUndefined();
+  });
+
+  it("fails closed for Telegram group ACP sessions without a topic surface", async () => {
+    replaceSpawnConfig({
+      ...hoisted.state.cfg,
+      channels: {
+        ...hoisted.state.cfg.channels,
+        telegram: {
+          threadBindings: {
+            spawnAcpSessions: true,
+          },
+        },
+      },
+    } as OpenClawConfig);
+    registerSessionBindingAdapter({
+      channel: "telegram",
+      accountId: "default",
+      capabilities: {
+        bindSupported: true,
+        unbindSupported: true,
+        placements: ["current"] as const,
+      },
+      bind: async (input) => await hoisted.sessionBindingBindMock(input),
+      listBySession: (targetSessionKey) =>
+        hoisted.sessionBindingListBySessionMock(targetSessionKey),
+      resolveByConversation: (ref) => hoisted.sessionBindingResolveByConversationMock(ref),
+      unbind: async (input) => await hoisted.sessionBindingUnbindMock(input),
+    });
+
+    const result = await spawnAcpDirect(
+      {
+        task: "Investigate flaky tests",
+        agentId: "codex",
+        mode: "session",
+        thread: true,
+      },
+      {
+        agentSessionKey: "agent:main:telegram:group:-1003342490704",
+        agentChannel: "telegram",
+        agentAccountId: "default",
+        agentTo: "telegram:-1003342490704",
+      },
+    );
+
+    expect(result.status).toBe("error");
+    expect(result.error).toContain("current surface is not eligible");
+    expect(hoisted.sessionBindingBindMock).not.toHaveBeenCalled();
   });
 
   it("disposes pre-registered parent relay when initial ACP dispatch fails", async () => {
