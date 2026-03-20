@@ -141,6 +141,36 @@ export async function monitorWebChannel(
   process.once("SIGINT", handleSigint);
 
   let reconnectAttempts = 0;
+  // Reply closures dereference this at send time, so reconnect can swap
+  // sockets without dropping in-flight messages on stale connections.
+  const socketRef: { current: import("@whiskeysockets/baileys").WASocket | null } = {
+    current: null,
+  };
+  let shouldRetryDisconnect = keepAlive;
+  let disconnectRetryWindowActive = false;
+  const disconnectRetryAbortController = new AbortController();
+  let disconnectRetryWakeController = new AbortController();
+  if (abortSignal) {
+    if (abortSignal.aborted) {
+      disconnectRetryAbortController.abort();
+    } else {
+      abortSignal.addEventListener("abort", () => disconnectRetryAbortController.abort(), {
+        once: true,
+      });
+    }
+  }
+  const pulseDisconnectRetryWakeSignal = () => {
+    if (!disconnectRetryWakeController.signal.aborted) {
+      disconnectRetryWakeController.abort();
+    }
+    disconnectRetryWakeController = new AbortController();
+  };
+  const stopDisconnectRetries = () => {
+    shouldRetryDisconnect = false;
+    disconnectRetryWindowActive = false;
+    disconnectRetryAbortController.abort();
+    pulseDisconnectRetryWakeSignal();
+  };
 
   while (true) {
     if (stopRequested()) {
@@ -200,6 +230,12 @@ export async function monitorWebChannel(
       sendReadReceipts: account.sendReadReceipts,
       debounceMs: inboundDebounceMs,
       shouldDebounce,
+      socketRef,
+      shouldRetryDisconnect: () => shouldRetryDisconnect,
+      disconnectRetryWindowActive: () => disconnectRetryWindowActive,
+      disconnectRetryPolicy: reconnectPolicy,
+      disconnectRetryAbortSignal: disconnectRetryAbortController.signal,
+      disconnectRetryWakeSignal: () => disconnectRetryWakeController.signal,
       onMessage: async (msg: WebInboundMsg) => {
         handledMessages += 1;
         lastMessageAt = Date.now();
@@ -210,6 +246,8 @@ export async function monitorWebChannel(
         await onMessage(msg);
       },
     });
+    pulseDisconnectRetryWakeSignal();
+    disconnectRetryWindowActive = false;
 
     Object.assign(status, createConnectedChannelStatusPatch());
     status.lastError = null;
@@ -245,6 +283,7 @@ export async function monitorWebChannel(
     });
 
     const closeListener = async () => {
+      socketRef.current = null;
       setActiveWebListener(account.accountId, null);
       if (unregisterUnhandled) {
         unregisterUnhandled();
@@ -331,6 +370,7 @@ export async function monitorWebChannel(
     }
 
     if (!keepAlive) {
+      stopDisconnectRetries();
       await closeListener();
       process.removeListener("SIGINT", handleSigint);
       return;
@@ -352,6 +392,7 @@ export async function monitorWebChannel(
     emitStatus();
 
     if (stopRequested() || sigintStop || reason === "aborted") {
+      stopDisconnectRetries();
       await closeListener();
       break;
     }
@@ -395,6 +436,7 @@ export async function monitorWebChannel(
     });
 
     if (loggedOut) {
+      stopDisconnectRetries();
       runtime.error(
         `WhatsApp session logged out. Run \`${formatCliCommand("openclaw channels login --channel web")}\` to relink.`,
       );
@@ -403,6 +445,7 @@ export async function monitorWebChannel(
     }
 
     if (isNonRetryableWebCloseStatus(statusCode)) {
+      stopDisconnectRetries();
       reconnectLogger.warn(
         {
           connectionId,
@@ -422,6 +465,7 @@ export async function monitorWebChannel(
     status.reconnectAttempts = reconnectAttempts;
     emitStatus();
     if (reconnectPolicy.maxAttempts > 0 && reconnectAttempts >= reconnectPolicy.maxAttempts) {
+      stopDisconnectRetries();
       reconnectLogger.warn(
         {
           connectionId,
@@ -452,6 +496,8 @@ export async function monitorWebChannel(
     runtime.error(
       `WhatsApp Web connection closed (status ${statusCode}). Retry ${reconnectAttempts}/${reconnectPolicy.maxAttempts || "∞"} in ${formatDurationPrecise(delay)}… (${errorStr})`,
     );
+    shouldRetryDisconnect = true;
+    disconnectRetryWindowActive = true;
     await closeListener();
     try {
       await sleep(delay, abortSignal);
