@@ -156,6 +156,30 @@
         "reason": "Cron store coverage retained a large shared unit-fast heap spike on Linux Node 24 CI."
       },
       {
+        "file": "src/cron/isolated-agent.uses-last-non-empty-agent-text-as.test.ts",
+        "reason": "Missing from unit timings and retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 shard 1 OOM lane."
+      },
+      {
+        "file": "src/cron/isolated-agent.delivers-response-has-heartbeat-ok-but-includes.test.ts",
+        "reason": "Missing from unit timings and retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 shard 1 OOM lane."
+      },
+      {
+        "file": "src/cron/isolated-agent.skips-delivery-without-whatsapp-recipient-besteffortdeliver-true.test.ts",
+        "reason": "Missing from unit timings and retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 shard 1 OOM lane."
+      },
+      {
+        "file": "src/cron/isolated-agent/run.cron-model-override.test.ts",
+        "reason": "Missing from unit timings and retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 shard 2 OOM lane."
+      },
+      {
+        "file": "src/cron/service.skips-main-jobs-empty-systemevent-text.test.ts",
+        "reason": "Missing from unit timings and retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 shard 2 OOM lane."
+      },
+      {
+        "file": "src/cron/service.store-migration.test.ts",
+        "reason": "Missing from unit timings and retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 shard 2 OOM lane."
+      },
+      {
         "file": "src/context-engine/context-engine.test.ts",
         "reason": "Context-engine coverage retained the largest shared unit-fast heap spike in the March 20, 2026 Linux Node 24 shard 1 OOM lane."
       },
@@ -168,12 +192,28 @@
         "reason": "ACP translator stop-reason coverage retained a top shared unit-fast heap spike in the March 20, 2026 Linux Node 24 shard 2 OOM lane."
       },
       {
+        "file": "src/channels/channels-misc.test.ts",
+        "reason": "Channel misc coverage retained a top shared unit-fast heap spike in the March 19, 2026 Linux Node 24 OOM lane."
+      },
+      {
         "file": "src/infra/exec-approval-forwarder.test.ts",
         "reason": "Exec approval forwarder coverage retained a top shared unit-fast heap spike in the March 19, 2026 Linux Node 22 OOM lane."
       },
       {
         "file": "src/infra/restart-stale-pids.test.ts",
         "reason": "Restart-stale-pids coverage retained a top shared unit-fast heap spike in the March 20, 2026 Linux Node 24 shard 1 OOM lane."
+      },
+      {
+        "file": "src/infra/update-runner.test.ts",
+        "reason": "Missing from unit timings and retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 shard 1 OOM lane."
+      },
+      {
+        "file": "src/infra/restart.test.ts",
+        "reason": "Missing from unit timings and retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 shard 1 OOM lane."
+      },
+      {
+        "file": "src/infra/run-node.test.ts",
+        "reason": "Missing from unit timings and retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 shard 2 OOM lane."
       },
       {
         "file": "src/infra/heartbeat-runner.respects-ackmaxchars-heartbeat-acks.test.ts",
@@ -248,6 +288,22 @@
         "reason": "Secrets apply coverage retained a large shared unit-fast heap spike on Linux Node 22 CI."
       },
       {
+        "file": "src/infra/outbound/outbound-policy.test.ts",
+        "reason": "Missing from unit timings and retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 shard 2 OOM lane."
+      },
+      {
+        "file": "src/channels/plugins/outbound/slack.sendpayload.test.ts",
+        "reason": "Slack outbound payload coverage retained a top shared unit-fast heap spike in the March 19, 2026 Linux Node 24 OOM lane."
+      },
+      {
+        "file": "src/config/schema.help.quality.test.ts",
+        "reason": "Missing from unit timings and retained the largest shared unit-fast heap spike in the March 20, 2026 PR #50819 shard 2 OOM lane."
+      },
+      {
+        "file": "src/tui/tui.submit-handler.test.ts",
+        "reason": "Missing from unit timings and retained the largest shared unit-fast heap spike in the March 20, 2026 PR #50819 shard 1 OOM lane."
+      },
+      {
         "file": "src/tui/tui-command-handlers.test.ts",
         "reason": "TUI command handler coverage retained a top shared unit-fast heap spike in the March 20, 2026 Linux Node 24 shard 2 OOM lane."
       },
@@ -310,6 +366,102 @@
       {
         "file": "src/cron/service.every-jobs-fire.test.ts",
         "reason": "Missing from unit timings and retained a top shared unit-fast heap spike in the March 20, 2026 Linux Node 24 shard 2 OOM lane."
+      },
+      {
+        "file": "src/config/config.legacy-config-detection.rejects-routing-allowfrom.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 1 OOM lane."
+      },
+      {
+        "file": "src/config/sessions/sessions.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 1 OOM lane."
+      },
+      {
+        "file": "src/config/sessions.test.ts",
+        "reason": "Still retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 2 OOM lane after import-graph trimming."
+      },
+      {
+        "file": "src/config/sessions/store.pruning.integration.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 1 OOM lane."
+      },
+      {
+        "file": "ui/src/ui/views/chat.test.ts",
+        "reason": "Still retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 2 OOM lane after grouped-render import trimming."
+      },
+      {
+        "file": "src/utils/usage-format.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 1 OOM lane."
+      },
+      {
+        "file": "src/plugins/hooks.before-agent-start.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 1 OOM lane."
+      },
+      {
+        "file": "src/infra/outbound/message-action-runner.threading.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 1 OOM lane."
+      },
+      {
+        "file": "src/cron/isolated-agent/run.skill-filter.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 2 OOM lane."
+      },
+      {
+        "file": "src/infra/provider-usage.load.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 2 OOM lane."
+      },
+      {
+        "file": "src/cli/daemon-cli/install.integration.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 2 OOM lane."
+      },
+      {
+        "file": "src/media-understanding/providers/moonshot/video.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 2 OOM lane."
+      },
+      {
+        "file": "src/infra/provider-usage.auth.normalizes-keys.test.ts",
+        "reason": "Retained the largest shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 1 OOM lane after the latest isolation wave."
+      },
+      {
+        "file": "src/plugins/interactive.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 1 OOM lane after the latest isolation wave."
+      },
+      {
+        "file": "src/plugins/web-search-providers.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 1 OOM lane after the latest isolation wave."
+      },
+      {
+        "file": "src/image-generation/providers/fal.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 1 OOM lane after the latest isolation wave."
+      },
+      {
+        "file": "src/tui/tui-session-actions.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 1 OOM lane after the latest isolation wave."
+      },
+      {
+        "file": "src/plugins/contracts/wizard.contract.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 1 OOM lane after the latest isolation wave."
+      },
+      {
+        "file": "src/infra/outbound/targets.test.ts",
+        "reason": "Retained the largest shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 2 OOM lane after the latest isolation wave."
+      },
+      {
+        "file": "src/plugins/conversation-binding.test.ts",
+        "reason": "Still retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 2 OOM lane after narrowing the registry helper import."
+      },
+      {
+        "file": "src/cron/isolated-agent/run.fast-mode.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 2 OOM lane after the latest isolation wave."
+      },
+      {
+        "file": "src/plugins/contracts/auth-choice.contract.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 2 OOM lane after the latest isolation wave."
+      },
+      {
+        "file": "src/acp/runtime/session-meta.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 2 OOM lane after the latest isolation wave."
+      },
+      {
+        "file": "src/media/fetch.telegram-network.test.ts",
+        "reason": "Retained a top shared unit-fast heap spike in the March 20, 2026 PR #50819 Linux shard 2 OOM lane after the latest isolation wave."
       }
     ],
     "threadSingleton": [
