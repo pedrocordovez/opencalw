@@ -32,6 +32,16 @@ const EXCLUDED_MUTABLE_OR_RUNTIME_MANAGED = [
   "whatsapp.creds.json",
 ];
 
+function compareCredentialMatrixIds(left: string, right: string): number {
+  if (left < right) {
+    return -1;
+  }
+  if (left > right) {
+    return 1;
+  }
+  return 0;
+}
+
 export function buildSecretRefCredentialMatrix(): SecretRefCredentialMatrixDocument {
   const entries: CredentialMatrixEntry[] = listSecretTargetRegistryEntries()
     .map((entry) => ({
@@ -46,7 +56,7 @@ export function buildSecretRefCredentialMatrix(): SecretRefCredentialMatrixDocum
         ? { notes: "Google Chat compatibility exception: sibling ref field remains canonical." }
         : {}),
     }))
-    .toSorted((a, b) => a.id.localeCompare(b.id));
+    .toSorted((a, b) => compareCredentialMatrixIds(a.id, b.id));
 
   return {
     version: 1,
