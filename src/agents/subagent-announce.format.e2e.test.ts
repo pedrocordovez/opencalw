@@ -188,6 +188,7 @@ describe("subagent announce formatting", () => {
   let previousFastTestEnv: string | undefined;
   let runSubagentAnnounceFlow: (typeof import("./subagent-announce.js"))["runSubagentAnnounceFlow"];
   let matrixPlugin: (typeof import("../../extensions/matrix/src/channel.js"))["matrixPlugin"];
+  let telegramPlugin: (typeof import("../../extensions/telegram/src/channel.js"))["telegramPlugin"];
 
   beforeAll(async () => {
     // Set FAST_TEST_MODE before importing the module to ensure the module-level
@@ -197,6 +198,7 @@ describe("subagent announce formatting", () => {
     previousFastTestEnv = process.env.OPENCLAW_TEST_FAST;
     process.env.OPENCLAW_TEST_FAST = "1";
     ({ matrixPlugin } = await import("../../extensions/matrix/src/channel.js"));
+    ({ telegramPlugin } = await import("../../extensions/telegram/src/channel.js"));
     ({ runSubagentAnnounceFlow } = await import("./subagent-announce.js"));
   });
 
@@ -302,7 +304,10 @@ describe("subagent announce formatting", () => {
     sessionStore = {};
     sessionBindingServiceTesting.resetSessionBindingAdaptersForTests();
     setActivePluginRegistry(
-      createTestRegistry([{ pluginId: "matrix", plugin: matrixPlugin, source: "test" }]),
+      createTestRegistry([
+        { pluginId: "matrix", plugin: matrixPlugin, source: "test" },
+        { pluginId: "telegram", plugin: telegramPlugin, source: "test" },
+      ]),
     );
     setConfigOverride({
       session: {
@@ -966,6 +971,69 @@ describe("subagent announce formatting", () => {
     expect(call?.params?.threadId).toBe("$thread-bound-1");
   });
 
+  it("routes Telegram bound completion delivery through the topic-aware reverse target", async () => {
+    sessionStore = {
+      "agent:main:subagent:telegram-child": {
+        sessionId: "child-session-telegram-bound",
+      },
+      "agent:main:main": {
+        sessionId: "requester-session-telegram-bound",
+      },
+    };
+    chatHistoryMock.mockResolvedValueOnce({
+      messages: [{ role: "assistant", content: [{ type: "text", text: "telegram bound answer" }] }],
+    });
+    subagentRegistryMock.countActiveDescendantRuns.mockImplementation((sessionKey: string) =>
+      sessionKey === "agent:main:main" ? 1 : 0,
+    );
+    registerSessionBindingAdapter({
+      channel: "telegram",
+      accountId: "acct-telegram",
+      listBySession: (targetSessionKey: string) =>
+        targetSessionKey === "agent:main:subagent:telegram-child"
+          ? [
+              {
+                bindingId: "telegram:acct-telegram:-1003342490704:topic:2",
+                targetSessionKey,
+                targetKind: "subagent",
+                conversation: {
+                  channel: "telegram",
+                  accountId: "acct-telegram",
+                  conversationId: "-1003342490704:topic:2",
+                  parentConversationId: "-1003342490704",
+                },
+                status: "active",
+                boundAt: Date.now(),
+              },
+            ]
+          : [],
+      resolveByConversation: () => null,
+    });
+
+    const didAnnounce = await runSubagentAnnounceFlow({
+      childSessionKey: "agent:main:subagent:telegram-child",
+      childRunId: "run-session-bound-telegram",
+      requesterSessionKey: "agent:main:main",
+      requesterDisplayKey: "main",
+      requesterOrigin: {
+        channel: "telegram",
+        to: "telegram:-1003342490704",
+        accountId: "acct-telegram",
+      },
+      ...defaultOutcomeAnnounce,
+      expectsCompletionMessage: true,
+      spawnMode: "session",
+    });
+
+    expect(didAnnounce).toBe(true);
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(agentSpy).toHaveBeenCalledTimes(1);
+    const call = agentSpy.mock.calls[0]?.[0] as { params?: Record<string, unknown> };
+    expect(call?.params?.channel).toBe("telegram");
+    expect(call?.params?.to).toBe("telegram:-1003342490704");
+    expect(call?.params?.threadId).toBe("2");
+  });
+
   it("includes completion status details for error and timeout outcomes", async () => {
     const cases = [
       {
@@ -1549,6 +1617,45 @@ describe("subagent announce formatting", () => {
         sessionKey: "agent:main:main",
         channel: "discord",
         to: "channel:12345",
+        deliver: true,
+      },
+    });
+  });
+
+  it("keeps external completion delivery enabled for ACP requester sessions", async () => {
+    sessionStore = {
+      "agent:main:main": {
+        sessionId: "requester-main-session",
+      },
+      "agent:codex:acp:thread-bound": {
+        sessionId: "requester-acp-session",
+        spawnedBy: "agent:main:main",
+      },
+    };
+
+    const didAnnounce = await runSubagentAnnounceFlow({
+      childSessionKey: "agent:main:subagent:worker",
+      childRunId: "run-completion-acp-requester",
+      requesterSessionKey: "agent:codex:acp:thread-bound",
+      requesterDisplayKey: "agent:codex:acp:thread-bound",
+      requesterOrigin: {
+        channel: "discord",
+        to: "channel:thread-777",
+        accountId: "acct-1",
+      },
+      expectsCompletionMessage: true,
+      ...defaultOutcomeAnnounce,
+    });
+
+    expect(didAnnounce).toBe(true);
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(agentSpy).toHaveBeenCalledTimes(1);
+    expect(agentSpy.mock.calls[0]?.[0]).toMatchObject({
+      method: "agent",
+      params: {
+        sessionKey: "agent:codex:acp:thread-bound",
+        channel: "discord",
+        to: "channel:thread-777",
         deliver: true,
       },
     });

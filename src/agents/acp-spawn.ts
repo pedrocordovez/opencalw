@@ -29,7 +29,7 @@ import { loadSessionStore, resolveStorePath, type SessionEntry } from "../config
 import { resolveSessionTranscriptFile } from "../config/sessions/transcript.js";
 import { callGateway } from "../gateway/call.js";
 import { areHeartbeatsEnabled } from "../infra/heartbeat-wake.js";
-import { resolveConversationIdFromTargets } from "../infra/outbound/conversation-id.js";
+import { resolveBoundConversationTarget } from "../infra/outbound/conversation-delivery.js";
 import {
   getSessionBindingService,
   isSessionBindingError,
@@ -41,12 +41,9 @@ import {
   normalizeAgentId,
   parseAgentSessionKey,
 } from "../routing/session-key.js";
-import {
-  deliveryContextFromSession,
-  formatConversationTarget,
-  normalizeDeliveryContext,
-  resolveConversationDeliveryTarget,
-} from "../utils/delivery-context.js";
+import { deliveryContextFromSession, normalizeDeliveryContext } from "../utils/delivery-context.js";
+import { resolveAcpPlacement } from "./acp-placement.js";
+import { resolveSpawnOrigin, type SpawnOrigin } from "./acp-spawn-origin.js";
 import {
   type AcpSpawnParentRelayHandle,
   resolveAcpSpawnStreamLogPath,
@@ -123,9 +120,8 @@ export function resolveAcpSpawnRuntimePolicyError(params: {
 }
 
 type PreparedAcpThreadBinding = {
-  channel: string;
-  accountId: string;
-  conversationId: string;
+  origin: SpawnOrigin;
+  placement: "current" | "child";
 };
 
 function resolveSpawnMode(params: {
@@ -315,16 +311,6 @@ async function persistAcpSpawnSessionFileBestEffort(params: {
   }
 }
 
-function resolveConversationIdForThreadBinding(params: {
-  to?: string;
-  threadId?: string | number;
-}): string | undefined {
-  return resolveConversationIdFromTargets({
-    threadId: params.threadId,
-    targets: [params.to],
-  });
-}
-
 function prepareAcpThreadBinding(params: {
   cfg: OpenClawConfig;
   channel?: string;
@@ -378,29 +364,39 @@ function prepareAcpThreadBinding(params: {
       error: `Thread bindings are unavailable for ${policy.channel}.`,
     };
   }
-  if (!capabilities.bindSupported || !capabilities.placements.includes("child")) {
+  if (!capabilities.bindSupported) {
     return {
       ok: false,
-      error: `Thread bindings do not support ACP thread spawn for ${policy.channel}.`,
+      error: `Thread bindings are unavailable for ${policy.channel}.`,
     };
   }
-  const conversationId = resolveConversationIdForThreadBinding({
-    to: params.to,
+  const origin = resolveSpawnOrigin({
+    channel: policy.channel,
+    accountId: policy.accountId,
     threadId: params.threadId,
+    deliveryTo: params.to,
+    deliveryThreadId: params.threadId,
+    targets: [params.to],
   });
-  if (!conversationId) {
+  if (!origin.ok) {
     return {
       ok: false,
-      error: `Could not resolve a ${policy.channel} conversation for ACP thread spawn.`,
+      error: origin.error,
+    };
+  }
+  const placement = resolveAcpPlacement(origin.origin, capabilities);
+  if (!placement.ok) {
+    return {
+      ok: false,
+      error: placement.error,
     };
   }
 
   return {
     ok: true,
     binding: {
-      channel: policy.channel,
-      accountId: policy.accountId,
-      conversationId,
+      origin: origin.origin,
+      placement: placement.placement,
     },
   };
 }
@@ -589,11 +585,14 @@ export async function spawnAcpDirect(
         targetSessionKey: sessionKey,
         targetKind: "session",
         conversation: {
-          channel: preparedBinding.channel,
-          accountId: preparedBinding.accountId,
-          conversationId: preparedBinding.conversationId,
+          channel: preparedBinding.origin.channel,
+          accountId: preparedBinding.origin.accountId,
+          conversationId: preparedBinding.origin.conversationId,
+          ...(preparedBinding.origin.parentConversationId
+            ? { parentConversationId: preparedBinding.origin.parentConversationId }
+            : {}),
         },
-        placement: "child",
+        placement: preparedBinding.placement,
         metadata: {
           threadName: resolveThreadBindingThreadName({
             agentId: targetAgentId,
@@ -602,18 +601,24 @@ export async function spawnAcpDirect(
           agentId: targetAgentId,
           label: params.label || undefined,
           boundBy: "system",
+          ...(preparedBinding.origin.deliveryTo
+            ? { deliveryTo: preparedBinding.origin.deliveryTo }
+            : {}),
+          ...(preparedBinding.origin.deliveryThreadId
+            ? { deliveryThreadId: preparedBinding.origin.deliveryThreadId }
+            : {}),
           introText: resolveThreadBindingIntroText({
             agentId: targetAgentId,
             label: params.label || undefined,
             idleTimeoutMs: resolveThreadBindingIdleTimeoutMsForChannel({
               cfg,
-              channel: preparedBinding.channel,
-              accountId: preparedBinding.accountId,
+              channel: preparedBinding.origin.channel,
+              accountId: preparedBinding.origin.accountId,
             }),
             maxAgeMs: resolveThreadBindingMaxAgeMsForChannel({
               cfg,
-              channel: preparedBinding.channel,
-              accountId: preparedBinding.accountId,
+              channel: preparedBinding.origin.channel,
+              accountId: preparedBinding.origin.accountId,
             }),
             sessionCwd: resolveAcpSessionCwd(initialized.meta),
             sessionDetails: resolveAcpThreadSessionDetailLines({
@@ -625,7 +630,7 @@ export async function spawnAcpDirect(
       });
       if (!binding?.conversation.conversationId) {
         throw new Error(
-          `Failed to create and bind a ${preparedBinding.channel} thread for this ACP session.`,
+          `Failed to create and bind a ${preparedBinding.origin.channel} thread for this ACP session.`,
         );
       }
       if (sessionId) {
@@ -664,27 +669,18 @@ export async function spawnAcpDirect(
     to: ctx.agentTo,
     threadId: ctx.agentThreadId,
   });
-  // For thread-bound ACP spawns, force bootstrap delivery to the new child thread.
-  const boundThreadIdRaw = binding?.conversation.conversationId;
-  const boundThreadId = boundThreadIdRaw ? String(boundThreadIdRaw).trim() || undefined : undefined;
-  const fallbackThreadIdRaw = requesterOrigin?.threadId;
-  const fallbackThreadId =
-    fallbackThreadIdRaw != null ? String(fallbackThreadIdRaw).trim() || undefined : undefined;
-  const deliveryThreadId = boundThreadId ?? fallbackThreadId;
-  const boundDeliveryTarget = resolveConversationDeliveryTarget({
-    channel: requesterOrigin?.channel ?? binding?.conversation.channel,
-    conversationId: binding?.conversation.conversationId,
-    parentConversationId: binding?.conversation.parentConversationId,
-  });
-  const inferredDeliveryTo =
-    boundDeliveryTarget.to ??
-    requesterOrigin?.to?.trim() ??
-    formatConversationTarget({
-      channel: requesterOrigin?.channel,
-      conversationId: deliveryThreadId,
-    });
-  const resolvedDeliveryThreadId = boundDeliveryTarget.threadId ?? deliveryThreadId;
-  const hasDeliveryTarget = Boolean(requesterOrigin?.channel && inferredDeliveryTo);
+  const boundDeliveryTarget = binding ? resolveBoundConversationTarget(binding) : undefined;
+  const inlineDeliveryTarget = normalizeDeliveryContext(
+    boundDeliveryTarget?.to
+      ? {
+          channel: binding?.conversation.channel,
+          accountId: binding?.conversation.accountId,
+          to: boundDeliveryTarget.to,
+          threadId: boundDeliveryTarget.threadId,
+        }
+      : requesterOrigin,
+  );
+  const hasDeliveryTarget = Boolean(inlineDeliveryTarget?.channel && inlineDeliveryTarget.to);
   // Fresh one-shot ACP runs should bootstrap the worker first, then let higher layers
   // decide how to relay status. Inline delivery is reserved for thread-bound sessions.
   const useInlineDelivery =
@@ -715,10 +711,10 @@ export async function spawnAcpDirect(
       params: {
         message: params.task,
         sessionKey,
-        channel: useInlineDelivery ? requesterOrigin?.channel : undefined,
-        to: useInlineDelivery ? inferredDeliveryTo : undefined,
-        accountId: useInlineDelivery ? (requesterOrigin?.accountId ?? undefined) : undefined,
-        threadId: useInlineDelivery ? resolvedDeliveryThreadId : undefined,
+        channel: useInlineDelivery ? inlineDeliveryTarget?.channel : undefined,
+        to: useInlineDelivery ? inlineDeliveryTarget?.to : undefined,
+        accountId: useInlineDelivery ? (inlineDeliveryTarget?.accountId ?? undefined) : undefined,
+        threadId: useInlineDelivery ? inlineDeliveryTarget?.threadId : undefined,
         idempotencyKey: childIdem,
         deliver: useInlineDelivery,
         label: params.label || undefined,

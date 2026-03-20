@@ -14,6 +14,7 @@ import {
   resolveAcpCommandBindingContext,
   resolveAcpCommandConversationId,
   resolveAcpCommandParentConversationId,
+  resolveAcpCommandSpawnOrigin,
 } from "./context.js";
 
 const baseCfg = {
@@ -83,6 +84,51 @@ describe("commands-acp context", () => {
       threadId: "thread-42",
       conversationId: "thread-42",
       parentConversationId: "parent-11",
+    });
+  });
+
+  it("resolves Discord DM command contexts to direct-binding conversation ids", () => {
+    const params = buildCommandTestParams("/acp sessions", baseCfg, {
+      Provider: "discord",
+      Surface: "discord",
+      OriginatingChannel: "discord",
+      OriginatingTo: "user:1177378744822943744",
+      To: "slash:1177378744822943744",
+      AccountId: "work",
+    });
+
+    expect(resolveAcpCommandBindingContext(params)).toEqual({
+      channel: "discord",
+      accountId: "work",
+      threadId: undefined,
+      conversationId: "user:1177378744822943744",
+      parentConversationId: undefined,
+    });
+    expect(resolveAcpCommandSpawnOrigin(params)).toEqual({
+      ok: true,
+      origin: expect.objectContaining({
+        channel: "discord",
+        accountId: "work",
+        conversationId: "user:1177378744822943744",
+        originKind: "direct",
+        currentBindingEligible: true,
+      }),
+    });
+  });
+
+  it("ignores native slash routing targets when no Discord conversation target is present", () => {
+    const params = buildCommandTestParams("/acp sessions", baseCfg, {
+      Provider: "discord",
+      Surface: "discord",
+      OriginatingChannel: "discord",
+      To: "slash:1177378744822943744",
+      AccountId: "work",
+    });
+
+    expect(resolveAcpCommandConversationId(params)).toBeUndefined();
+    expect(resolveAcpCommandSpawnOrigin(params)).toEqual({
+      ok: false,
+      error: "Could not resolve a discord conversation for ACP thread spawn.",
     });
   });
 
