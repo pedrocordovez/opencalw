@@ -159,13 +159,11 @@ export async function resolveMSTeamsSendContext(params: {
   });
 
   // Resolve Graph API-native chat ID if needed for SharePoint per-user sharing.
-  // Bot Framework personal DM conversation IDs (e.g. `a:1xxx` or `8:orgid:xxx`) cannot
-  // be used directly with Graph /chats/{chatId} endpoints — the Graph API requires the
-  // `19:xxx@thread.tacv2` or `19:xxx@unq.gbl.spaces` format.
-  // We check the cached value first, then resolve via Graph API and cache for future sends.
+  // This only matters for group chats; personal chats do not use the SharePoint
+  // file-card path and channel sends fall back to organization-wide sharing.
+  // We check the cached value first, then normalize already-Graph-native IDs.
   let graphChatId: string | null | undefined = ref.graphChatId ?? undefined;
-  if (graphChatId === undefined && sharePointSiteId) {
-    // Only resolve when SharePoint is configured (the only place chatId matters currently)
+  if (graphChatId === undefined && sharePointSiteId && conversationType === "groupChat") {
     try {
       const resolved = await resolveGraphChatId({
         botFrameworkConversationId: conversationId,
@@ -174,16 +172,9 @@ export async function resolveMSTeamsSendContext(params: {
       });
       graphChatId = resolved;
 
-      // Cache in the conversation store so subsequent sends skip the Graph lookup.
-      // NOTE: We intentionally do NOT cache null results. Transient Graph API failures
-      // (network, 401, rate limit) should be retried on subsequent sends rather than
-      // permanently blocking file uploads for this conversation.
+      // Cache positive resolutions so subsequent sends skip normalization work.
       if (resolved) {
         await store.upsert(conversationId, { ...ref, graphChatId: resolved });
-      } else {
-        log.warn?.("could not resolve Graph chat ID; file uploads may fail for this conversation", {
-          conversationId,
-        });
       }
     } catch (err) {
       log.warn?.(

@@ -26,6 +26,25 @@ function makeAssistant(text: string, timestamp: number) {
   });
 }
 
+function messageText(message: unknown): string {
+  if (!message || typeof message !== "object" || !("content" in message)) {
+    return "";
+  }
+  const { content } = message as {
+    content?: string | Array<{ type?: string; text?: string }>;
+  };
+  if (typeof content === "string") {
+    return content;
+  }
+  if (!Array.isArray(content)) {
+    return "";
+  }
+  return content
+    .filter((block): block is { type: "text"; text: string } => block.type === "text")
+    .map((block) => block.text)
+    .join(" ");
+}
+
 function createSessionWithCompaction(sessionDir: string): string {
   const sm = SessionManager.create(sessionDir, sessionDir);
   // Add messages before compaction
@@ -357,6 +376,17 @@ describe("truncateSessionAfterCompaction", () => {
     const siblingAfter = allAfter.find((e) => e.id === siblingMsg);
     expect(siblingAfter).toBeDefined();
 
+    // Reopening the sibling branch should still include the shared branch
+    // prefix instead of only the re-parented leaf messages.
+    smAfter.branch(siblingMsg);
+    const siblingContext = smAfter.buildSessionContext();
+    expect(siblingContext.messages.map(messageText)).toEqual([
+      "hello",
+      "hi there",
+      "do task B instead",
+      "done B",
+    ]);
+
     // The tree should have entries from both branches
     const tree = smAfter.getTree();
     expect(tree.length).toBeGreaterThan(0);
@@ -364,5 +394,6 @@ describe("truncateSessionAfterCompaction", () => {
     // Total entries should be less (main branch messages removed) but not zero
     expect(allAfter.length).toBeGreaterThan(0);
     expect(allAfter.length).toBeLessThan(entriesBefore.length);
+    expect(result.entriesRemoved).toBe(1);
   });
 });
