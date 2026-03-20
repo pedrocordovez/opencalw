@@ -690,6 +690,7 @@
     "@agentclientprotocol/sdk": "0.16.1",
     "@aws-sdk/client-bedrock": "^3.1011.0",
     "@clack/prompts": "^1.1.0",
+    "@github/copilot-sdk": "0.1.32",
     "@homebridge/ciao": "^1.3.5",
     "@line/bot-sdk": "^10.6.0",
     "@lydell/node-pty": "1.2.0-beta.3",

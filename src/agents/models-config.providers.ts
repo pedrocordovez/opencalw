@@ -1,4 +1,9 @@
 import {
+  DEFAULT_COPILOT_API_BASE_URL,
+  SDK_MANAGED_TOKEN,
+  resolveCopilotApiToken,
+} from "../../extensions/github-copilot/token.js";
+import {
   QIANFAN_BASE_URL,
   QIANFAN_DEFAULT_MODEL_ID,
 } from "../../extensions/qianfan/provider-catalog.js";
@@ -793,6 +798,16 @@ export async function resolveImplicitProviders(
   mergeImplicitProviderSet(providers, await resolvePluginImplicitProviders(context, "paired"));
   mergeImplicitProviderSet(providers, await resolvePluginImplicitProviders(context, "late"));
 
+  const implicitCopilot = await resolveImplicitCopilotProvider({
+    agentDir: params.agentDir,
+    config: params.config,
+    env,
+  });
+  if (implicitCopilot) {
+    const existing = providers["github-copilot"];
+    providers["github-copilot"] = existing ? { ...implicitCopilot, ...existing } : implicitCopilot;
+  }
+
   const implicitBedrock = await resolveImplicitBedrockProvider({
     agentDir: params.agentDir,
     config: params.config,
@@ -813,6 +828,90 @@ export async function resolveImplicitProviders(
   }
 
   return providers;
+}
+
+export async function resolveImplicitCopilotProvider(params: {
+  agentDir: string;
+  config?: OpenClawConfig;
+  env?: NodeJS.ProcessEnv;
+}): Promise<ProviderConfig | null> {
+  // Respect plugin disablement — if github-copilot is explicitly disabled
+  // via plugins.deny or plugins.entries, don't inject the implicit provider.
+  const plugins = params.config?.plugins;
+  if (plugins) {
+    if (Array.isArray(plugins.deny) && plugins.deny.includes("github-copilot")) {
+      return null;
+    }
+    if (plugins.entries?.["github-copilot"]?.enabled === false) {
+      return null;
+    }
+    if (
+      Array.isArray(plugins.allow) &&
+      plugins.allow.length > 0 &&
+      !plugins.allow.includes("github-copilot")
+    ) {
+      return null;
+    }
+  }
+
+  const env = params.env ?? process.env;
+  const authStore = ensureAuthProfileStore(params.agentDir, {
+    allowKeychainPrompt: false,
+  });
+  const hasProfile = listProfilesForProvider(authStore, "github-copilot").length > 0;
+  const envToken = env.COPILOT_GITHUB_TOKEN ?? env.GH_TOKEN ?? env.GITHUB_TOKEN;
+  const githubToken = (envToken ?? "").trim();
+
+  if (!hasProfile && !githubToken) {
+    return null;
+  }
+
+  // ── Check if profile is SDK-managed ───────────────────────────────────
+  // Scan all profiles, skipping SDK-managed ones, to find the first usable token.
+  let selectedGithubToken = githubToken;
+  if (!selectedGithubToken && hasProfile) {
+    for (const profileId of listProfilesForProvider(authStore, "github-copilot")) {
+      const profile = profileId ? authStore.profiles[profileId] : undefined;
+      if (!profile || profile.type !== "token") {
+        continue;
+      }
+      let token = profile.token?.trim() ?? "";
+      if (!token) {
+        const tokenRef = coerceSecretRef(profile.tokenRef);
+        if (tokenRef?.source === "env" && tokenRef.id.trim()) {
+          token = (env[tokenRef.id] ?? process.env[tokenRef.id] ?? "").trim();
+        }
+      }
+      // Skip SDK-managed sentinel — it cannot be used for REST token exchange.
+      if (token && token !== SDK_MANAGED_TOKEN) {
+        selectedGithubToken = token;
+        break;
+      }
+    }
+  }
+
+  // SDK-managed tokens cannot be used for REST token exchange.
+  if (selectedGithubToken === SDK_MANAGED_TOKEN) {
+    return null;
+  }
+
+  let baseUrl = DEFAULT_COPILOT_API_BASE_URL;
+  if (selectedGithubToken) {
+    try {
+      const token = await resolveCopilotApiToken({
+        githubToken: selectedGithubToken,
+        env,
+      });
+      baseUrl = token.baseUrl;
+    } catch {
+      baseUrl = DEFAULT_COPILOT_API_BASE_URL;
+    }
+  }
+
+  return {
+    baseUrl,
+    models: [],
+  } satisfies ProviderConfig;
 }
 
 export async function resolveImplicitBedrockProvider(params: {

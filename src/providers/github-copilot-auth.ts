@@ -1,10 +1,16 @@
 import { intro, note, outro, spinner } from "@clack/prompts";
+import { SDK_MANAGED_TOKEN } from "../../extensions/github-copilot/token.js";
 import { ensureAuthProfileStore, upsertAuthProfile } from "../agents/auth-profiles.js";
 import { updateConfig } from "../commands/models/shared.js";
 import { logConfigUpdated } from "../config/logging.js";
 import { applyAuthProfileConfig } from "../plugins/provider-auth-helpers.js";
 import type { RuntimeEnv } from "../runtime.js";
 import { stylePromptTitle } from "../terminal/prompt-style.js";
+import {
+  getCopilotSdkAuthStatus,
+  isCopilotSdkAvailable,
+  stopCopilotSdkClient,
+} from "./github-copilot-sdk.js";
 
 const CLIENT_ID = "Iv1.b507a08c87ecfe98";
 const DEVICE_CODE_URL = "https://github.com/login/device/code";
@@ -135,6 +141,61 @@ export async function githubCopilotLoginCommand(
       stylePromptTitle("Existing credentials"),
     );
   }
+
+  // ── Try SDK-based auth first ──────────────────────────────────────────
+  // If Copilot CLI is installed and the user is already authenticated (via
+  // `gh` CLI, env vars, etc.), we can skip the device-flow entirely.
+  const sdkAvailable = await isCopilotSdkAvailable();
+  if (sdkAvailable) {
+    const status = await getCopilotSdkAuthStatus();
+    if (status.authenticated) {
+      // When the SDK is authenticated via an ephemeral environment variable
+      // (GH_TOKEN / GITHUB_TOKEN), that credential won't survive a new shell.
+      // Skip persisting the SDK marker and fall through to device-flow so the
+      // user gets a durable credential stored in the auth profile.
+      if (status.authType === "env") {
+        runtime.log(
+          "Copilot SDK authenticated via env var — skipping (not durable). Proceeding to device flow.",
+        );
+        await stopCopilotSdkClient();
+      } else {
+        // Store an SDK-managed marker profile — the embedded runner will use
+        // the SDK for token resolution instead of raw device-flow tokens.
+        upsertAuthProfile({
+          profileId,
+          credential: {
+            type: "token",
+            provider: "github-copilot",
+            token: SDK_MANAGED_TOKEN,
+          },
+        });
+
+        await updateConfig((cfg) =>
+          applyAuthProfileConfig(cfg, {
+            provider: "github-copilot",
+            profileId,
+            mode: "token",
+          }),
+        );
+
+        logConfigUpdated(runtime);
+        const loginInfo = status.login ? ` (${status.login})` : "";
+        runtime.log(`Authenticated via Copilot SDK${loginInfo}`);
+        runtime.log(`Auth profile: ${profileId} (github-copilot/sdk)`);
+
+        // Clean up the shared SDK client spawned by isCopilotSdkAvailable/getCopilotSdkAuthStatus
+        // to prevent leaking the Copilot CLI subprocess.
+        await stopCopilotSdkClient();
+
+        outro("Done — authenticated via Copilot SDK");
+        return;
+      }
+    }
+    // SDK available but not authenticated — clean up before falling through to device flow.
+    await stopCopilotSdkClient();
+  }
+
+  // ── Fall back to device-flow OAuth ────────────────────────────────────
 
   const spin = spinner();
   spin.start("Requesting device code from GitHub...");

@@ -18,6 +18,10 @@ export function normalizeProviderId(provider: string): string {
   if (normalized === "bedrock" || normalized === "aws-bedrock") {
     return "amazon-bedrock";
   }
+  // "copilot" is a natural alias for the copilot-cli SDK backend.
+  if (normalized === "copilot") {
+    return "copilot-cli";
+  }
   // Backward compatibility for older provider naming.
   if (normalized === "bytedance" || normalized === "doubao") {
     return "volcengine";
