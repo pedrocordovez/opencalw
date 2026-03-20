@@ -800,6 +800,7 @@ export async function resolveImplicitProviders(
 
   const implicitCopilot = await resolveImplicitCopilotProvider({
     agentDir: params.agentDir,
+    config: params.config,
     env,
   });
   if (implicitCopilot) {
@@ -831,8 +832,28 @@ export async function resolveImplicitProviders(
 
 export async function resolveImplicitCopilotProvider(params: {
   agentDir: string;
+  config?: OpenClawConfig;
   env?: NodeJS.ProcessEnv;
 }): Promise<ProviderConfig | null> {
+  // Respect plugin disablement — if github-copilot is explicitly disabled
+  // via plugins.deny or plugins.entries, don't inject the implicit provider.
+  const plugins = params.config?.plugins;
+  if (plugins) {
+    if (Array.isArray(plugins.deny) && plugins.deny.includes("github-copilot")) {
+      return null;
+    }
+    if (plugins.entries?.["github-copilot"]?.enabled === false) {
+      return null;
+    }
+    if (
+      Array.isArray(plugins.allow) &&
+      plugins.allow.length > 0 &&
+      !plugins.allow.includes("github-copilot")
+    ) {
+      return null;
+    }
+  }
+
   const env = params.env ?? process.env;
   const authStore = ensureAuthProfileStore(params.agentDir, {
     allowKeychainPrompt: false,
@@ -846,17 +867,25 @@ export async function resolveImplicitCopilotProvider(params: {
   }
 
   // ── Check if profile is SDK-managed ───────────────────────────────────
+  // Scan all profiles, skipping SDK-managed ones, to find the first usable token.
   let selectedGithubToken = githubToken;
   if (!selectedGithubToken && hasProfile) {
-    const profileId = listProfilesForProvider(authStore, "github-copilot")[0];
-    const profile = profileId ? authStore.profiles[profileId] : undefined;
-    if (profile && profile.type === "token") {
-      selectedGithubToken = profile.token?.trim() ?? "";
-      if (!selectedGithubToken) {
+    for (const profileId of listProfilesForProvider(authStore, "github-copilot")) {
+      const profile = profileId ? authStore.profiles[profileId] : undefined;
+      if (!profile || profile.type !== "token") {
+        continue;
+      }
+      let token = profile.token?.trim() ?? "";
+      if (!token) {
         const tokenRef = coerceSecretRef(profile.tokenRef);
         if (tokenRef?.source === "env" && tokenRef.id.trim()) {
-          selectedGithubToken = (env[tokenRef.id] ?? process.env[tokenRef.id] ?? "").trim();
+          token = (env[tokenRef.id] ?? process.env[tokenRef.id] ?? "").trim();
         }
+      }
+      // Skip SDK-managed sentinel — it cannot be used for REST token exchange.
+      if (token && token !== SDK_MANAGED_TOKEN) {
+        selectedGithubToken = token;
+        break;
       }
     }
   }

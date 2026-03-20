@@ -108,7 +108,7 @@ describe("copilot-sdk", () => {
 
       const { runCopilotAgent } = await import("./copilot-sdk.js");
       await expect(runCopilotAgent({ prompt: "hi", timeoutMs: 5_000 })).rejects.toThrow(
-        "copilot CLI not authenticated",
+        "copilot-cli authentication failed",
       );
       expect(mockClient.createSession).not.toHaveBeenCalled();
       expect(mockClient.stop).toHaveBeenCalled();
@@ -132,7 +132,9 @@ describe("copilot-sdk", () => {
       expect(mockClient.createSession).toHaveBeenCalledTimes(1);
       expect(mockClient.resumeSession).not.toHaveBeenCalled();
       expect(mockSession.sendAndWait).toHaveBeenCalledWith({ prompt: "Say hello" }, 5_000);
-      expect(mockSession.destroy).toHaveBeenCalled();
+      // Session is NOT destroyed on success — the sessionId is preserved
+      // for multi-turn conversations.
+      expect(mockSession.destroy).not.toHaveBeenCalled();
       expect(mockClient.stop).toHaveBeenCalled();
     });
 

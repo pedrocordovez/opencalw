@@ -147,7 +147,14 @@ export async function isCopilotSdkAvailable(): Promise<boolean> {
 // Model discovery
 // ---------------------------------------------------------------------------
 
-type SdkModelInfo = Awaited<ReturnType<SdkClient["listModels"]>>[number];
+type SdkModelInfo = Awaited<ReturnType<SdkClient["listModels"]>>[number] & {
+  capabilities?: {
+    limits?: {
+      max_output_tokens?: number;
+      max_completion_tokens?: number;
+    };
+  };
+};
 
 /**
  * Convert an SDK `ModelInfo` into OpenClaw's `ModelDefinitionConfig`.
@@ -170,7 +177,10 @@ export function buildCopilotModelDefinitionFromSdk(model: SdkModelInfo): ModelDe
     input: supportsVision ? ["text", "image"] : ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: model.capabilities?.limits?.max_context_window_tokens ?? 128_000,
-    maxTokens: model.capabilities?.limits?.max_prompt_tokens ?? 8192,
+    maxTokens:
+      model.capabilities?.limits?.max_output_tokens ??
+      model.capabilities?.limits?.max_completion_tokens ??
+      8192,
   };
 }
 

@@ -36,21 +36,25 @@ function resolveFirstGithubToken(params: { agentDir?: string; env: NodeJS.Proces
     return { githubToken, hasProfile };
   }
 
-  const profileId = listProfilesForProvider(authStore, PROVIDER_ID)[0];
-  const profile = profileId ? authStore.profiles[profileId] : undefined;
-  if (profile?.type !== "token") {
-    return { githubToken: "", hasProfile };
-  }
-  const directToken = profile.token?.trim() ?? "";
-  if (directToken) {
-    return { githubToken: directToken, hasProfile };
-  }
-  const tokenRef = coerceSecretRef(profile.tokenRef);
-  if (tokenRef?.source === "env" && tokenRef.id.trim()) {
-    return {
-      githubToken: (params.env[tokenRef.id] ?? process.env[tokenRef.id] ?? "").trim(),
-      hasProfile,
-    };
+  // Scan all profiles, skipping SDK-managed ones, to find the first usable token.
+  for (const profileId of listProfilesForProvider(authStore, PROVIDER_ID)) {
+    const profile = profileId ? authStore.profiles[profileId] : undefined;
+    if (profile?.type !== "token") {
+      continue;
+    }
+    const directToken = profile.token?.trim() ?? "";
+    if (directToken && directToken !== SDK_MANAGED_TOKEN) {
+      return { githubToken: directToken, hasProfile };
+    }
+    if (!directToken) {
+      const tokenRef = coerceSecretRef(profile.tokenRef);
+      if (tokenRef?.source === "env" && tokenRef.id.trim()) {
+        const refToken = (params.env[tokenRef.id] ?? process.env[tokenRef.id] ?? "").trim();
+        if (refToken && refToken !== SDK_MANAGED_TOKEN) {
+          return { githubToken: refToken, hasProfile };
+        }
+      }
+    }
   }
   return { githubToken: "", hasProfile };
 }
@@ -153,13 +157,10 @@ export default definePluginEntry({
           if (!hasProfile && !githubToken) {
             return null;
           }
+          // SDK-managed tokens cannot be used for REST token exchange —
+          // return null so the REST provider pipeline is never entered.
           if (githubToken === SDK_MANAGED_TOKEN) {
-            return {
-              provider: {
-                baseUrl: DEFAULT_COPILOT_API_BASE_URL,
-                models: [],
-              },
-            };
+            return null;
           }
           let baseUrl = DEFAULT_COPILOT_API_BASE_URL;
           if (githubToken) {

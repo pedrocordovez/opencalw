@@ -75,7 +75,7 @@ async function ensureAuthenticated(client: CopilotClient): Promise<void> {
   const authStatus = await client.getAuthStatus();
   if (!authStatus.isAuthenticated) {
     throw new Error(
-      `copilot CLI not authenticated (run: copilot login). ${authStatus.statusMessage ?? ""}`.trim(),
+      `copilot-cli authentication failed (run: copilot login). ${authStatus.statusMessage ?? ""}`.trim(),
     );
   }
   log.info("copilot auth verified", {
@@ -116,6 +116,8 @@ export type CopilotAgentRunOptions = {
   systemPrompt?: string;
   timeoutMs?: number;
   sessionId?: string;
+  /** Extra environment variables to pass to the Copilot SDK client. */
+  env?: Record<string, string | undefined>;
 };
 
 export type CopilotAgentRunResult = {
@@ -130,6 +132,20 @@ export type CopilotAgentRunResult = {
 export async function runCopilotAgent(
   options: CopilotAgentRunOptions,
 ): Promise<CopilotAgentRunResult> {
+  // Apply backend env overrides if provided.
+  const envOverrides = options.env;
+  const envRestore: Array<{ key: string; prev: string | undefined }> = [];
+  if (envOverrides) {
+    for (const [key, value] of Object.entries(envOverrides)) {
+      envRestore.push({ key, prev: process.env[key] });
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  }
+
   const client = await createCopilotClient({
     cwd: options.workspaceDir,
   });
@@ -159,7 +175,16 @@ export async function runCopilotAgent(
     }
 
     if (options.sessionId) {
-      session = await client.resumeSession(options.sessionId, sessionConfig);
+      try {
+        session = await client.resumeSession(options.sessionId, sessionConfig);
+      } catch (resumeErr) {
+        // Stale/expired session — fall back to creating a fresh one.
+        log.warn("failed to resume copilot session, starting fresh", {
+          sessionId: options.sessionId,
+          error: resumeErr instanceof Error ? resumeErr.message : String(resumeErr),
+        });
+        session = await client.createSession(sessionConfig);
+      }
     } else {
       session = await client.createSession(sessionConfig);
     }
@@ -176,15 +201,30 @@ export async function runCopilotAgent(
       responseLength: text.length,
     });
 
+    // Do NOT destroy the session here — the sessionId is persisted for
+    // multi-turn conversations and passed to resumeSession() on the next turn.
+    // Destroying it would invalidate the persisted ID.
+
     return { text, sessionId };
-  } finally {
+  } catch (err) {
+    // On error, clean up the session so we don't leak server-side state.
     if (session) {
       try {
         await session.destroy();
-      } catch (err) {
+      } catch (destroyErr) {
         log.warn("failed to destroy copilot session", {
-          error: err instanceof Error ? err.message : String(err),
+          error: destroyErr instanceof Error ? destroyErr.message : String(destroyErr),
         });
+      }
+    }
+    throw err;
+  } finally {
+    // Restore environment if overrides were applied.
+    for (const { key, prev } of envRestore) {
+      if (prev === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = prev;
       }
     }
     try {

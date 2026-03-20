@@ -15,11 +15,48 @@ import { redactRunIdentifier, resolveRunWorkspaceDir } from "./workspace-run.js"
 
 const log = createSubsystemLogger("agent/copilot-cli");
 
+// Serialize copilot-cli runs to prevent interleaved sessions.
+// The generic CLI runner does this via the process supervisor queue;
+// we use a simple promise chain for the same effect.
+let runQueue: Promise<void> = Promise.resolve();
+
 /**
  * Run a prompt through the Copilot SDK CLI backend.
  * Matches the same parameter shape as `runCliAgent` so it slots into the routing.
  */
 export async function runCopilotCliAgent(params: {
+  sessionId: string;
+  sessionKey?: string;
+  agentId?: string;
+  sessionFile: string;
+  workspaceDir: string;
+  config?: OpenClawConfig;
+  prompt: string;
+  model?: string;
+  thinkLevel?: ThinkLevel;
+  timeoutMs: number;
+  runId: string;
+  extraSystemPrompt?: string;
+  ownerNumbers?: string[];
+  cliSessionId?: string;
+}): Promise<EmbeddedPiRunResult> {
+  // Serialize runs through a promise chain to prevent concurrent session conflicts.
+  let resolve: () => void;
+  const gate = new Promise<void>((r) => {
+    resolve = r;
+  });
+  const prev = runQueue;
+  runQueue = gate;
+  await prev;
+
+  try {
+    return await runCopilotCliAgentImpl(params);
+  } finally {
+    resolve!();
+  }
+}
+
+async function runCopilotCliAgentImpl(params: {
   sessionId: string;
   sessionKey?: string;
   agentId?: string;
@@ -41,10 +78,10 @@ export async function runCopilotCliAgent(params: {
   const availability = checkCopilotAvailable();
   if (!availability.available) {
     throw new FailoverError(`copilot-cli not available: ${availability.reason}`, {
-      reason: "auth",
+      reason: "unknown",
       provider: "copilot-cli",
       model: params.model ?? "default",
-      status: 401,
+      status: 503,
     });
   }
 
@@ -66,6 +103,17 @@ export async function runCopilotCliAgent(params: {
   const backendConfig = resolveCliBackendConfig("copilot-cli", params.config);
   const modelId = backendConfig ? normalizeCliModel(rawModelId, backendConfig.config) : rawModelId;
   const modelDisplay = `copilot-cli/${modelId}`;
+
+  // Merge backend env overrides (same as the generic CLI runner).
+  const backendEnv: Record<string, string | undefined> = {};
+  if (backendConfig?.config.env) {
+    Object.assign(backendEnv, backendConfig.config.env);
+  }
+  if (backendConfig?.config.clearEnv) {
+    for (const key of backendConfig.config.clearEnv) {
+      backendEnv[key] = undefined;
+    }
+  }
 
   const extraSystemPrompt = [
     params.extraSystemPrompt?.trim(),
@@ -121,6 +169,7 @@ export async function runCopilotCliAgent(params: {
       systemPrompt,
       timeoutMs: params.timeoutMs,
       sessionId: params.cliSessionId,
+      env: Object.keys(backendEnv).length > 0 ? backendEnv : undefined,
     });
 
     const text = result.text?.trim();

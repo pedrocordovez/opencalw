@@ -6,7 +6,11 @@ import { logConfigUpdated } from "../config/logging.js";
 import { applyAuthProfileConfig } from "../plugins/provider-auth-helpers.js";
 import type { RuntimeEnv } from "../runtime.js";
 import { stylePromptTitle } from "../terminal/prompt-style.js";
-import { getCopilotSdkAuthStatus, isCopilotSdkAvailable } from "./github-copilot-sdk.js";
+import {
+  getCopilotSdkAuthStatus,
+  isCopilotSdkAvailable,
+  stopCopilotSdkClient,
+} from "./github-copilot-sdk.js";
 
 const CLIENT_ID = "Iv1.b507a08c87ecfe98";
 const DEVICE_CODE_URL = "https://github.com/login/device/code";
@@ -169,9 +173,15 @@ export async function githubCopilotLoginCommand(
       runtime.log(`Authenticated via Copilot SDK${loginInfo}`);
       runtime.log(`Auth profile: ${profileId} (github-copilot/sdk)`);
 
+      // Clean up the shared SDK client spawned by isCopilotSdkAvailable/getCopilotSdkAuthStatus
+      // to prevent leaking the Copilot CLI subprocess.
+      await stopCopilotSdkClient();
+
       outro("Done — authenticated via Copilot SDK");
       return;
     }
+    // SDK available but not authenticated — clean up before falling through to device flow.
+    await stopCopilotSdkClient();
   }
 
   // ── Fall back to device-flow OAuth ────────────────────────────────────

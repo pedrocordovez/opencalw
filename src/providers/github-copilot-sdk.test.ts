@@ -21,7 +21,11 @@ const mockClient = {
       name: "GPT-4o",
       capabilities: {
         supports: { vision: true, reasoningEffort: false },
-        limits: { max_context_window_tokens: 128000, max_prompt_tokens: 8192 },
+        limits: {
+          max_context_window_tokens: 128000,
+          max_prompt_tokens: 8192,
+          max_output_tokens: 16384,
+        },
       },
       policy: { state: "enabled", terms: "" },
       billing: { multiplier: 1 },
@@ -40,7 +44,11 @@ const mockClient = {
       name: "O3 Mini",
       capabilities: {
         supports: { vision: false, reasoningEffort: true },
-        limits: { max_context_window_tokens: 128000, max_prompt_tokens: 4096 },
+        limits: {
+          max_context_window_tokens: 128000,
+          max_prompt_tokens: 4096,
+          max_output_tokens: 4096,
+        },
       },
       policy: { state: "enabled", terms: "" },
     },
@@ -214,7 +222,11 @@ describe("github-copilot-sdk (provider layer)", () => {
         name: "GPT-4o",
         capabilities: {
           supports: { vision: true, reasoningEffort: false },
-          limits: { max_context_window_tokens: 128000, max_prompt_tokens: 8192 },
+          limits: {
+            max_context_window_tokens: 128000,
+            max_prompt_tokens: 8192,
+            max_output_tokens: 16384,
+          },
         },
       });
 
@@ -224,7 +236,7 @@ describe("github-copilot-sdk (provider layer)", () => {
       expect(def.reasoning).toBe(false);
       expect(def.input).toEqual(["text", "image"]);
       expect(def.contextWindow).toBe(128000);
-      expect(def.maxTokens).toBe(8192);
+      expect(def.maxTokens).toBe(16384);
       expect(def.cost).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
     });
 
@@ -234,7 +246,11 @@ describe("github-copilot-sdk (provider layer)", () => {
         name: "O3 Mini",
         capabilities: {
           supports: { vision: false, reasoningEffort: true },
-          limits: { max_context_window_tokens: 128000, max_prompt_tokens: 4096 },
+          limits: {
+            max_context_window_tokens: 128000,
+            max_prompt_tokens: 4096,
+            max_output_tokens: 4096,
+          },
         },
       });
 

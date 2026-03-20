@@ -85,8 +85,8 @@ const COPILOT_MODEL_ALIASES: Record<string, string> = {
   // Gemini
   gemini: "gemini-3-pro-preview",
   "gemini-3-pro": "gemini-3-pro-preview",
-  // GPT
-  "gpt-5": "gpt-5",
+  // GPT — gpt-5 was retired Feb 2026, map to gpt-5.2
+  "gpt-5": "gpt-5.2",
   "gpt-5-mini": "gpt-5-mini",
   "gpt-5.1": "gpt-5.1",
   "gpt-5.2": "gpt-5.2",
