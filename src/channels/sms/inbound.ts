@@ -27,9 +27,14 @@ export async function handleIncomingSms(
   // Allowlist gating: only route SMS from allowed phone numbers
   const channels = (cfg as Record<string, unknown>).channels as Record<string, unknown> | undefined;
   const smsConfig = channels?.sms as Record<string, unknown> | undefined;
-  const allowFrom = mergeDmAllowFromSources({
+  const rawAllowFrom = mergeDmAllowFromSources({
     allowFrom: smsConfig?.allowFrom as Array<string | number> | undefined,
   });
+  // Normalize allowFrom entries with the same phone normalization so formats like
+  // "+1 (555) 123-4567" match the normalized sender "+15551234567".
+  const allowFrom = rawAllowFrom.map((entry) =>
+    entry === "*" ? entry : normalizePhoneNumber(entry),
+  );
   const allowed = isSenderIdAllowed(
     {
       entries: allowFrom,
@@ -46,6 +51,7 @@ export async function handleIncomingSms(
   const route = resolveAgentRoute({
     cfg,
     channel: SMS_CHANNEL_ID,
+    accountId: nodeId,
     peer: { kind: "direct", id: from },
   });
 
@@ -60,6 +66,7 @@ export async function handleIncomingSms(
       deliver: true,
       to: from,
       channel: SMS_CHANNEL_ID,
+      accountId: nodeId,
       messageChannel: SMS_CHANNEL_ID,
       inputProvenance: {
         kind: "external_user",

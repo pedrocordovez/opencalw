@@ -27,6 +27,7 @@ function findAndroidNodeWithSms(registry: NodeRegistry): { nodeId: string } | nu
 export async function sendSmsViaNode(params: {
   to: string;
   text: string;
+  nodeId?: string | null;
   deps?: OutboundSendDeps | null;
 }): Promise<{ ok: boolean; messageId?: string; error?: string }> {
   const registry = smsNodeRegistry;
@@ -34,7 +35,13 @@ export async function sendSmsViaNode(params: {
     return { ok: false, error: "SMS gateway not initialized" };
   }
 
-  const node = findAndroidNodeWithSms(registry);
+  // Prefer the specific node that received the inbound SMS (passed via accountId),
+  // falling back to any connected Android node with SMS capability.
+  let targetNodeId = params.nodeId?.trim() || null;
+  if (targetNodeId && !registry.get(targetNodeId)) {
+    targetNodeId = null; // node disconnected, fall back
+  }
+  const node = targetNodeId ? { nodeId: targetNodeId } : findAndroidNodeWithSms(registry);
   if (!node) {
     return { ok: false, error: "No Android node with SMS capability connected" };
   }

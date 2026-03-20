@@ -57,8 +57,8 @@ const smsConfig: ChannelConfigAdapter<ResolvedSmsAccount> = {
 const smsOutbound: ChannelOutboundAdapter = {
   deliveryMode: "gateway",
   textChunkLimit: 1600,
-  sendText: async ({ to, text, deps }) => {
-    const result = await sendSmsViaNode({ to, text, deps });
+  sendText: async ({ to, text, deps, accountId }) => {
+    const result = await sendSmsViaNode({ to, text, nodeId: accountId, deps });
     if (!result.ok) {
       throw new Error(result.error ?? "SMS send failed");
     }
