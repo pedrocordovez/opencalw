@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { normalizeStoredCronJobs } from "../store-migration.js";
 import { loadCronStore, saveCronStore } from "../store.js";
 import type { CronJob } from "../types.js";
-import { recomputeNextRuns } from "./jobs.js";
+import { computeJobNextRunAtMs, recomputeNextRuns } from "./jobs.js";
 import type { CronServiceState } from "./state.js";
 
 async function getFileMtimeMs(path: string): Promise<number | null> {
@@ -12,6 +12,71 @@ async function getFileMtimeMs(path: string): Promise<number | null> {
   } catch {
     return null;
   }
+}
+
+function schedulesEqual(a: CronJob["schedule"], b: CronJob["schedule"]): boolean {
+  if (a.kind !== b.kind) {
+    return false;
+  }
+  if (a.kind === "at" && b.kind === "at") {
+    return a.at === b.at;
+  }
+  if (a.kind === "every" && b.kind === "every") {
+    return a.everyMs === b.everyMs && a.anchorMs === b.anchorMs;
+  }
+  if (a.kind === "cron" && b.kind === "cron") {
+    return a.expr === b.expr && a.tz === b.tz && a.staggerMs === b.staggerMs;
+  }
+  return false;
+}
+
+function repairNextRunsAfterExternalReload(params: {
+  state: CronServiceState;
+  previousJobs: CronJob[] | undefined;
+}): boolean {
+  const { state, previousJobs } = params;
+  if (!state.store || !previousJobs?.length) {
+    return false;
+  }
+
+  const previousById = new Map(previousJobs.map((job) => [job.id, job]));
+  const now = state.deps.nowMs();
+  let changed = false;
+
+  for (const job of state.store.jobs) {
+    const previous = previousById.get(job.id);
+    if (!previous) {
+      continue;
+    }
+
+    const scheduleChanged = !schedulesEqual(previous.schedule, job.schedule);
+    const enabledChanged = previous.enabled !== job.enabled;
+    if (!scheduleChanged && !enabledChanged) {
+      continue;
+    }
+
+    const nextRunAtMs = job.enabled ? computeJobNextRunAtMs(job, now) : undefined;
+    if (job.state.nextRunAtMs !== nextRunAtMs) {
+      job.state.nextRunAtMs = nextRunAtMs;
+      changed = true;
+    }
+    if (!job.enabled && job.state.runningAtMs !== undefined) {
+      job.state.runningAtMs = undefined;
+      changed = true;
+    }
+
+    state.deps.log.debug(
+      {
+        jobId: job.id,
+        scheduleChanged,
+        enabledChanged,
+        nextRunAtMs: job.state.nextRunAtMs,
+      },
+      "cron: repaired nextRunAtMs after external reload",
+    );
+  }
+
+  return changed;
 }
 
 export async function ensureLoaded(
@@ -31,6 +96,7 @@ export async function ensureLoaded(
   // Force reload always re-reads the file to avoid missing cross-service
   // edits on filesystems with coarse mtime resolution.
 
+  const previousJobs = state.store?.jobs;
   const fileMtimeMs = await getFileMtimeMs(state.deps.storePath);
   const loaded = await loadCronStore(state.deps.storePath);
   const jobs = (loaded.jobs ?? []) as unknown as Array<Record<string, unknown>>;
@@ -38,12 +104,16 @@ export async function ensureLoaded(
   state.store = { version: 1, jobs: jobs as unknown as CronJob[] };
   state.storeLoadedAtMs = state.deps.nowMs();
   state.storeFileMtimeMs = fileMtimeMs;
+  const repairedExternalReload = repairNextRunsAfterExternalReload({
+    state,
+    previousJobs,
+  });
 
   if (!opts?.skipRecompute) {
     recomputeNextRuns(state);
   }
 
-  if (mutated) {
+  if (mutated || repairedExternalReload) {
     await persist(state, { skipBackup: true });
   }
 }
