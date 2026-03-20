@@ -475,10 +475,25 @@ private enum ExecHostExecutor {
         context: ExecApprovalContext)
     {
         guard decision == .allowAlways, context.security == .allowlist else { return }
-        var seenPatterns = Set<String>()
-        for pattern in context.allowAlwaysPatterns {
-            if seenPatterns.insert(pattern).inserted {
-                ExecApprovalsStore.addAllowlistEntry(agentId: context.agentId, pattern: pattern)
+        var seenKeys = Set<String>()
+        for candidate in context.allowlistResolutions {
+            guard let entry = ExecApprovalHelpers.allowlistEntry(
+                command: context.command,
+                resolution: candidate)
+            else {
+                continue
+            }
+            let key: String
+            if let args = entry.args {
+                key = "\(entry.pattern)\0\(args.joined(separator: "\0"))"
+            } else {
+                key = entry.pattern
+            }
+            if seenKeys.insert(key).inserted {
+                ExecApprovalsStore.addAllowlistEntry(
+                    agentId: context.agentId,
+                    pattern: entry.pattern,
+                    args: entry.args)
             }
         }
     }
