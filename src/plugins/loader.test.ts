@@ -3565,10 +3565,10 @@ module.exports = {
     const copiedPluginSdkDir = path.join(copiedExtensionRoot, "plugin-sdk");
     mkdirSafe(copiedSourceDir);
     mkdirSafe(copiedPluginSdkDir);
-    const jitiBaseFile = path.join(copiedSourceDir, "__jiti-base__.mjs");
-    fs.writeFileSync(jitiBaseFile, "export {};\n", "utf-8");
+
     fs.writeFileSync(
       path.join(copiedSourceDir, "channel.runtime.ts"),
+
       `import { resolveOutboundSendDep } from "openclaw/plugin-sdk/channel-runtime";
 
 export const syntheticRuntimeMarker = {
@@ -3588,9 +3588,9 @@ export const syntheticRuntimeMarker = {
     );
     const copiedChannelRuntime = path.join(copiedExtensionRoot, "src", "channel.runtime.ts");
     const createJiti = await getCreateJiti();
-    // A plain file path is enough for this alias-resolution regression and is
-    // more stable than a file:// base in isolated Linux CI runs.
-    const withoutAlias = createJiti(jitiBaseFile, {
+    // Use import.meta.url as the base to match production loader behavior and
+    // avoid TypeError in strict ESM environments when using a custom path.
+    const withoutAlias = createJiti(import.meta.url, {
       ...__testing.buildPluginLoaderJitiOptions({}),
       tryNative: false,
     });
@@ -3598,7 +3598,7 @@ export const syntheticRuntimeMarker = {
     // follow the same path instead of the async import helper.
     expect(() => withoutAlias(copiedChannelRuntime)).toThrow();
 
-    const withAlias = createJiti(jitiBaseFile, {
+    const withAlias = createJiti(import.meta.url, {
       ...__testing.buildPluginLoaderJitiOptions({
         "openclaw/plugin-sdk/channel-runtime": copiedChannelRuntimeShim,
       }),
