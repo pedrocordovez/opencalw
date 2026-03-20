@@ -73,12 +73,12 @@
   ],
   "blockedOverridePrefixes": [
     "GIT_CONFIG_",
-    "NPM_CONFIG_"
+    "NPM_CONFIG_",
+    "OPENCLAW_"
   ],
   "blockedPrefixes": [
     "DYLD_",
     "LD_",
-    "BASH_FUNC_",
-    "OPENCLAW_"
+    "BASH_FUNC_"
   ]
 }
