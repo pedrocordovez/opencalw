@@ -413,7 +413,19 @@ function walkSchedulableJobs(
   return changed;
 }
 
+function consumeSkipNextReloadRepairRecompute(state: CronServiceState, jobId: string): boolean {
+  const pending = state.skipNextReloadRepairRecomputeJobIds;
+  if (!pending?.has(jobId)) {
+    return false;
+  }
+  pending.delete(jobId);
+  return true;
+}
+
 function recomputeJobNextRunAtMs(params: { state: CronServiceState; job: CronJob; nowMs: number }) {
+  if (consumeSkipNextReloadRepairRecompute(params.state, params.job.id)) {
+    return false;
+  }
   let changed = false;
   try {
     const newNext = computeJobNextRunAtMs(params.job, params.nowMs);

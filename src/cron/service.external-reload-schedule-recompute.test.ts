@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import { setupCronServiceSuite, writeCronStoreSnapshot } from "./service.test-harness.js";
+import { recomputeNextRuns, recomputeNextRunsForMaintenance } from "./service/jobs.js";
 import { createCronServiceState } from "./service/state.js";
 import { ensureLoaded } from "./service/store.js";
 import type { CronJob } from "./types.js";
@@ -141,5 +142,109 @@ describe("forceReload repairs externally changed cron schedules", () => {
     expect(persistedJob?.state?.scheduleErrorCount).toBe(1);
     expect(persistedJob?.state?.lastError).toMatch(/^schedule error:/);
     expect(persistedJob?.state?.nextRunAtMs).toBeUndefined();
+  });
+
+  it("does not double-count a reload schedule error during the immediate full recompute", async () => {
+    const store = await makeStorePath();
+    const nowMs = Date.parse("2026-03-19T01:44:00.000Z");
+    const jobId = "external-invalid-schedule-full-recompute";
+
+    const createJob = (expr: string): CronJob => ({
+      id: jobId,
+      name: "external invalid schedule full recompute",
+      enabled: true,
+      createdAtMs: Date.parse("2026-03-18T00:30:00.000Z"),
+      updatedAtMs: Date.parse("2026-03-19T01:44:00.000Z"),
+      schedule: { kind: "cron", expr, tz: "Asia/Shanghai", staggerMs: 0 },
+      sessionTarget: "main",
+      wakeMode: "next-heartbeat",
+      payload: { kind: "systemEvent", text: "tick" },
+      state: {
+        nextRunAtMs: Date.parse("2026-03-20T00:30:00.000Z"),
+      },
+    });
+
+    await writeCronStoreSnapshot({
+      storePath: store.storePath,
+      jobs: [createJob("30 8 * * *")],
+    });
+
+    const state = createCronServiceState({
+      cronEnabled: true,
+      storePath: store.storePath,
+      log: noopLogger,
+      nowMs: () => nowMs,
+      enqueueSystemEvent: vi.fn(),
+      requestHeartbeatNow: vi.fn(),
+      runIsolatedAgentJob: vi.fn(async () => ({ status: "ok" as const })),
+    });
+
+    await ensureLoaded(state, { skipRecompute: true });
+
+    await writeCronStoreSnapshot({
+      storePath: store.storePath,
+      jobs: [createJob("not a valid cron")],
+    });
+
+    await ensureLoaded(state, { forceReload: true, skipRecompute: true });
+    expect(state.store?.jobs[0]?.state.scheduleErrorCount).toBe(1);
+
+    recomputeNextRuns(state);
+    expect(state.store?.jobs[0]?.state.scheduleErrorCount).toBe(1);
+
+    recomputeNextRuns(state);
+    expect(state.store?.jobs[0]?.state.scheduleErrorCount).toBe(2);
+  });
+
+  it("does not double-count a reload schedule error during immediate maintenance recompute", async () => {
+    const store = await makeStorePath();
+    const nowMs = Date.parse("2026-03-19T01:44:00.000Z");
+    const jobId = "external-invalid-schedule-maintenance";
+
+    const createJob = (expr: string): CronJob => ({
+      id: jobId,
+      name: "external invalid schedule maintenance",
+      enabled: true,
+      createdAtMs: Date.parse("2026-03-18T00:30:00.000Z"),
+      updatedAtMs: Date.parse("2026-03-19T01:44:00.000Z"),
+      schedule: { kind: "cron", expr, tz: "Asia/Shanghai", staggerMs: 0 },
+      sessionTarget: "main",
+      wakeMode: "next-heartbeat",
+      payload: { kind: "systemEvent", text: "tick" },
+      state: {
+        nextRunAtMs: Date.parse("2026-03-20T00:30:00.000Z"),
+      },
+    });
+
+    await writeCronStoreSnapshot({
+      storePath: store.storePath,
+      jobs: [createJob("30 8 * * *")],
+    });
+
+    const state = createCronServiceState({
+      cronEnabled: true,
+      storePath: store.storePath,
+      log: noopLogger,
+      nowMs: () => nowMs,
+      enqueueSystemEvent: vi.fn(),
+      requestHeartbeatNow: vi.fn(),
+      runIsolatedAgentJob: vi.fn(async () => ({ status: "ok" as const })),
+    });
+
+    await ensureLoaded(state, { skipRecompute: true });
+
+    await writeCronStoreSnapshot({
+      storePath: store.storePath,
+      jobs: [createJob("not a valid cron")],
+    });
+
+    await ensureLoaded(state, { forceReload: true, skipRecompute: true });
+    expect(state.store?.jobs[0]?.state.scheduleErrorCount).toBe(1);
+
+    recomputeNextRunsForMaintenance(state);
+    expect(state.store?.jobs[0]?.state.scheduleErrorCount).toBe(1);
+
+    recomputeNextRunsForMaintenance(state);
+    expect(state.store?.jobs[0]?.state.scheduleErrorCount).toBe(2);
   });
 });

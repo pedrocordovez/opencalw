@@ -30,11 +30,17 @@ function schedulesEqual(a: CronJob["schedule"], b: CronJob["schedule"]): boolean
   return false;
 }
 
+function getSkipNextReloadRepairRecomputeJobIds(state: CronServiceState): Set<string> {
+  return (state.skipNextReloadRepairRecomputeJobIds ??= new Set());
+}
+
 function repairNextRunsAfterExternalReload(params: {
   state: CronServiceState;
   previousJobs: CronJob[] | undefined;
 }): boolean {
   const { state, previousJobs } = params;
+  const skipRecomputeJobIds = getSkipNextReloadRepairRecomputeJobIds(state);
+  skipRecomputeJobIds.clear();
   if (!state.store || !previousJobs?.length) {
     return false;
   }
@@ -55,6 +61,7 @@ function repairNextRunsAfterExternalReload(params: {
       continue;
     }
 
+    skipRecomputeJobIds.delete(job.id);
     let nextRunAtMs: number | undefined;
     try {
       nextRunAtMs = job.enabled ? computeJobNextRunAtMs(job, now) : undefined;
@@ -66,6 +73,7 @@ function repairNextRunsAfterExternalReload(params: {
       if (recordScheduleComputeError({ state, job, err })) {
         changed = true;
       }
+      skipRecomputeJobIds.add(job.id);
       continue;
     }
     if (job.state.nextRunAtMs !== nextRunAtMs) {
