@@ -1382,7 +1382,7 @@ export const chatHandlers: GatewayRequestHandlers = {
             agentRunStarted = true;
             startedRunId = runId;
             context.addChatRun(runId, {
-              sessionKey: rawSessionKey,
+              sessionKey: sessionKey,
               clientRunId,
             });
             emitUserTranscriptUpdate();
