@@ -11,6 +11,9 @@ const QUEUE_DIRNAME = "delivery-queue";
 const FAILED_DIRNAME = "failed";
 const MAX_RETRIES = 5;
 
+/** Maximum age (in ms) before a pending delivery entry is considered expired. Default: 24 hours. */
+export const DEFAULT_MAX_AGE_MS = 86_400_000;
+
 /** Backoff delays in milliseconds indexed by retry count (1-based). */
 const BACKOFF_MS: readonly number[] = [
   5_000, // retry 1: 5s
@@ -51,6 +54,7 @@ export type RecoverySummary = {
   failed: number;
   skippedMaxRetries: number;
   deferredBackoff: number;
+  expiredAge: number;
 };
 
 function resolveQueueDir(stateDir?: string): string {
@@ -323,10 +327,12 @@ export async function recoverPendingDeliveries(opts: {
   stateDir?: string;
   /** Maximum wall-clock time for recovery in ms. Remaining entries are deferred to next restart. Default: 60 000. */
   maxRecoveryMs?: number;
+  /** Maximum age in ms before a pending entry is expired. Default: 24 hours. */
+  maxAgeMs?: number;
 }): Promise<RecoverySummary> {
   const pending = await loadPendingDeliveries(opts.stateDir);
   if (pending.length === 0) {
-    return { recovered: 0, failed: 0, skippedMaxRetries: 0, deferredBackoff: 0 };
+    return { recovered: 0, failed: 0, skippedMaxRetries: 0, deferredBackoff: 0, expiredAge: 0 };
   }
 
   // Process oldest first.
@@ -340,6 +346,8 @@ export async function recoverPendingDeliveries(opts: {
   let failed = 0;
   let skippedMaxRetries = 0;
   let deferredBackoff = 0;
+  let expiredAge = 0;
+  const maxAge = opts.maxAgeMs ?? DEFAULT_MAX_AGE_MS;
 
   for (const entry of pending) {
     const now = Date.now();
@@ -358,6 +366,20 @@ export async function recoverPendingDeliveries(opts: {
         opts.log.error(`Failed to move entry ${entry.id} to failed/: ${String(err)}`);
       }
       skippedMaxRetries += 1;
+      continue;
+    }
+
+    const ageMs = now - entry.enqueuedAt;
+    if (ageMs > maxAge) {
+      opts.log.warn(
+        `Delivery ${entry.id} expired (age: ${Math.round(ageMs / 3_600_000)}h, max: ${Math.round(maxAge / 3_600_000)}h) — moving to failed/`,
+      );
+      try {
+        await moveToFailed(entry.id, opts.stateDir);
+      } catch (err) {
+        opts.log.error(`Failed to move expired entry ${entry.id} to failed/: ${String(err)}`);
+      }
+      expiredAge += 1;
       continue;
     }
 
@@ -412,9 +434,9 @@ export async function recoverPendingDeliveries(opts: {
   }
 
   opts.log.info(
-    `Delivery recovery complete: ${recovered} recovered, ${failed} failed, ${skippedMaxRetries} skipped (max retries), ${deferredBackoff} deferred (backoff)`,
+    `Delivery recovery complete: ${recovered} recovered, ${failed} failed, ${skippedMaxRetries} skipped (max retries), ${deferredBackoff} deferred (backoff), ${expiredAge} expired (age)`,
   );
-  return { recovered, failed, skippedMaxRetries, deferredBackoff };
+  return { recovered, failed, skippedMaxRetries, deferredBackoff, expiredAge };
 }
 
 export { MAX_RETRIES };

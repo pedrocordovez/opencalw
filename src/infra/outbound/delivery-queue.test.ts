@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import {
   ackDelivery,
   computeBackoffMs,
+  DEFAULT_MAX_AGE_MS,
   type DeliverFn,
   enqueueDelivery,
   failDelivery,
@@ -317,10 +318,12 @@ describe("delivery-queue", () => {
       deliver,
       log = createLog(),
       maxRecoveryMs,
+      maxAgeMs,
     }: {
       deliver: ReturnType<typeof vi.fn>;
       log?: ReturnType<typeof createLog>;
       maxRecoveryMs?: number;
+      maxAgeMs?: number;
     }) => {
       const result = await recoverPendingDeliveries({
         deliver: deliver as DeliverFn,
@@ -328,6 +331,7 @@ describe("delivery-queue", () => {
         cfg: baseCfg,
         stateDir: tmpDir,
         ...(maxRecoveryMs === undefined ? {} : { maxRecoveryMs }),
+        ...(maxAgeMs === undefined ? {} : { maxAgeMs }),
       });
       return { result, log };
     };
@@ -485,6 +489,7 @@ describe("delivery-queue", () => {
         failed: 0,
         skippedMaxRetries: 0,
         deferredBackoff: 1,
+        expiredAge: 0,
       });
 
       const remaining = await loadPendingDeliveries(tmpDir);
@@ -515,6 +520,7 @@ describe("delivery-queue", () => {
         failed: 0,
         skippedMaxRetries: 0,
         deferredBackoff: 1,
+        expiredAge: 0,
       });
       expect(deliver).toHaveBeenCalledTimes(1);
       expect(deliver).toHaveBeenCalledWith(
@@ -544,6 +550,7 @@ describe("delivery-queue", () => {
         failed: 0,
         skippedMaxRetries: 0,
         deferredBackoff: 1,
+        expiredAge: 0,
       });
       expect(firstDeliver).not.toHaveBeenCalled();
 
@@ -555,6 +562,7 @@ describe("delivery-queue", () => {
         failed: 0,
         skippedMaxRetries: 0,
         deferredBackoff: 0,
+        expiredAge: 0,
       });
       expect(secondDeliver).toHaveBeenCalledTimes(1);
 
@@ -573,8 +581,86 @@ describe("delivery-queue", () => {
         failed: 0,
         skippedMaxRetries: 0,
         deferredBackoff: 0,
+        expiredAge: 0,
       });
       expect(deliver).not.toHaveBeenCalled();
+    });
+
+    it("expires entries older than DEFAULT_MAX_AGE_MS and moves them to failed/", async () => {
+      const id = await enqueueDelivery(
+        { channel: "whatsapp", to: "+1", payloads: [{ text: "stale" }] },
+        tmpDir,
+      );
+      // Set enqueuedAt to 25 hours ago (beyond 24h TTL)
+      setEntryState(id, { retryCount: 0, enqueuedAt: Date.now() - DEFAULT_MAX_AGE_MS - 3_600_000 });
+
+      const deliver = vi.fn().mockResolvedValue([]);
+      const log = createLog();
+      const { result } = await runRecovery({ deliver, log });
+
+      expect(deliver).not.toHaveBeenCalled();
+      expect(result.expiredAge).toBe(1);
+      expect(result.recovered).toBe(0);
+
+      const failedDir = path.join(tmpDir, "delivery-queue", "failed");
+      expect(fs.existsSync(path.join(failedDir, `${id}.json`))).toBe(true);
+      expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("expired"));
+    });
+
+    it("retries entries younger than DEFAULT_MAX_AGE_MS normally", async () => {
+      const id = await enqueueDelivery(
+        { channel: "whatsapp", to: "+1", payloads: [{ text: "fresh" }] },
+        tmpDir,
+      );
+      // Set enqueuedAt to 1 hour ago (well within 24h TTL)
+      setEntryState(id, { retryCount: 0, enqueuedAt: Date.now() - 3_600_000 });
+
+      const deliver = vi.fn().mockResolvedValue([]);
+      const { result } = await runRecovery({ deliver });
+
+      expect(deliver).toHaveBeenCalledTimes(1);
+      expect(result.recovered).toBe(1);
+      expect(result.expiredAge).toBe(0);
+    });
+
+    it("respects custom maxAgeMs override", async () => {
+      const id = await enqueueDelivery(
+        { channel: "telegram", to: "99", payloads: [{ text: "custom-ttl" }] },
+        tmpDir,
+      );
+      // Set enqueuedAt to 2 hours ago
+      setEntryState(id, { retryCount: 0, enqueuedAt: Date.now() - 7_200_000 });
+
+      const deliver = vi.fn().mockResolvedValue([]);
+      const { result } = await runRecovery({ deliver, maxAgeMs: 3_600_000 }); // 1h TTL
+
+      expect(deliver).not.toHaveBeenCalled();
+      expect(result.expiredAge).toBe(1);
+
+      const failedDir = path.join(tmpDir, "delivery-queue", "failed");
+      expect(fs.existsSync(path.join(failedDir, `${id}.json`))).toBe(true);
+    });
+
+    it("counts expiredAge in RecoverySummary alongside other counters", async () => {
+      const expiredId = await enqueueDelivery(
+        { channel: "whatsapp", to: "+1", payloads: [{ text: "expired" }] },
+        tmpDir,
+      );
+      const freshId = await enqueueDelivery(
+        { channel: "telegram", to: "2", payloads: [{ text: "fresh" }] },
+        tmpDir,
+      );
+      setEntryState(expiredId, {
+        retryCount: 0,
+        enqueuedAt: Date.now() - DEFAULT_MAX_AGE_MS - 3_600_000,
+      });
+      setEntryState(freshId, { retryCount: 0, enqueuedAt: Date.now() - 1_000 });
+
+      const deliver = vi.fn().mockResolvedValue([]);
+      const { result } = await runRecovery({ deliver });
+
+      expect(result.expiredAge).toBe(1);
+      expect(result.recovered).toBe(1);
     });
   });
 });
