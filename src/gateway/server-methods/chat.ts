@@ -1518,7 +1518,7 @@ export const chatHandlers: GatewayRequestHandlers = {
         .finally(() => {
           context.chatAbortControllers.delete(clientRunId);
           if (startedRunId) {
-            context.removeChatRun(startedRunId, clientRunId, rawSessionKey);
+            context.removeChatRun(startedRunId, clientRunId, sessionKey);
           }
         });
     } catch (err) {
