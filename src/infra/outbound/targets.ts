@@ -270,18 +270,17 @@ export function resolveHeartbeatDeliveryTarget(params: {
     }
   }
 
-  if (target === "none" && !forceLastTargetWhenNone) {
-    const base = resolveSessionDeliveryTarget({ entry });
-    return buildNoHeartbeatDeliveryTarget({
-      reason: "target-none",
-      lastChannel: base.lastChannel,
-      lastAccountId: base.lastAccountId,
-    });
-  }
-
-  // For async exec completion events, always fall back to the session's last
-  // delivery target even when heartbeat target is explicitly set to "none".
-  if (target === "none" && forceLastTargetWhenNone) {
+  if (target === "none") {
+    if (!forceLastTargetWhenNone) {
+      const base = resolveSessionDeliveryTarget({ entry });
+      return buildNoHeartbeatDeliveryTarget({
+        reason: "target-none",
+        lastChannel: base.lastChannel,
+        lastAccountId: base.lastAccountId,
+      });
+    }
+    // For async exec completion events, always fall back to the session's last
+    // delivery target even when heartbeat target is explicitly set to "none".
     target = "last";
   }
 

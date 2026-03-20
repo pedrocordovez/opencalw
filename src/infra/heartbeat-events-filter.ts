@@ -86,12 +86,11 @@ function isHeartbeatNoiseEvent(evt: string): boolean {
 export function isExecCompletionEvent(evt: string): boolean {
   const lower = evt.toLowerCase();
   // "exec finished" — emitExecSystemEvent (gateway/node approval path)
-  // "exec completed/failed/killed" — maybeNotifyOnExit (backgrounded allowlisted commands)
+  // "Exec completed/failed/killed (" — maybeNotifyOnExit (backgrounded allowlisted commands)
+  // Anchored to the parenthesised format to avoid false positives in free-form cron text
   return (
     lower.includes("exec finished") ||
-    lower.includes("exec completed") ||
-    lower.includes("exec failed") ||
-    lower.includes("exec killed")
+    /exec (?:completed|failed|killed) \(/.test(lower)
   );
 }
 
