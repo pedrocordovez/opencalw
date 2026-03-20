@@ -11,6 +11,7 @@ import type {
 const MEMORY_SEARCH_MANAGER_CACHE_KEY = "__openclawMemorySearchManagerCache";
 type MemorySearchManagerCacheStore = {
   qmdManagerCache: Map<string, MemorySearchManager>;
+  postgresManagerCache: Map<string, MemorySearchManager>;
 };
 
 function getMemorySearchManagerCacheStore(): MemorySearchManagerCacheStore {
@@ -20,12 +21,13 @@ function getMemorySearchManagerCacheStore(): MemorySearchManagerCacheStore {
   // Keep caches reachable across `vi.resetModules()` so later cleanup can close older instances.
   globalCache[MEMORY_SEARCH_MANAGER_CACHE_KEY] ??= {
     qmdManagerCache: new Map<string, MemorySearchManager>(),
+    postgresManagerCache: new Map<string, MemorySearchManager>(),
   };
   return globalCache[MEMORY_SEARCH_MANAGER_CACHE_KEY];
 }
 
 const log = createSubsystemLogger("memory");
-const { qmdManagerCache: QMD_MANAGER_CACHE } = getMemorySearchManagerCacheStore();
+const { qmdManagerCache: QMD_MANAGER_CACHE, postgresManagerCache: PG_MANAGER_CACHE } = getMemorySearchManagerCacheStore();
 let managerRuntimePromise: Promise<typeof import("./manager-runtime.js")> | null = null;
 
 function loadManagerRuntime() {
@@ -44,6 +46,39 @@ export async function getMemorySearchManager(params: {
   purpose?: "default" | "status";
 }): Promise<MemorySearchManagerResult> {
   const resolved = resolveMemoryBackendConfig(params);
+
+  // ── PostgreSQL backend ──────────────────────────────────────────────────
+  if (resolved.backend === "postgres") {
+    try {
+      const { PostgresMemoryManager } = await import("./postgres-manager.js");
+      const primary = await PostgresMemoryManager.create({
+        cfg: params.cfg,
+        agentId: params.agentId,
+      });
+      const cacheKey = `pg:${params.agentId}`;
+      const wrapper = new FallbackMemoryManager(
+        {
+          primary,
+          fallbackFactory: async () => {
+            const { MemoryIndexManager } = await loadManagerRuntime();
+            return await MemoryIndexManager.get(params);
+          },
+        },
+        () => {
+          PG_MANAGER_CACHE.delete(cacheKey);
+        },
+      );
+      PG_MANAGER_CACHE.set(cacheKey, wrapper);
+      return { manager: wrapper };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      log.error(`postgres memory backend failed to initialize: ${message}`);
+      log.warn("falling back to builtin memory backend");
+      // Fall through to builtin below
+    }
+  }
+
+  // ── QMD backend ─────────────────────────────────────────────────────────
   if (resolved.backend === "qmd" && resolved.qmd) {
     const statusOnly = params.purpose === "status";
     let cacheKey: string | undefined;
@@ -102,6 +137,15 @@ export async function getMemorySearchManager(params: {
 }
 
 export async function closeAllMemorySearchManagers(): Promise<void> {
+  const pgManagers = Array.from(PG_MANAGER_CACHE.values());
+  PG_MANAGER_CACHE.clear();
+  for (const manager of pgManagers) {
+    try {
+      await manager.close?.();
+    } catch (err) {
+      log.warn(`failed to close postgres memory manager: ${String(err)}`);
+    }
+  }
   const managers = Array.from(QMD_MANAGER_CACHE.values());
   QMD_MANAGER_CACHE.clear();
   for (const manager of managers) {
