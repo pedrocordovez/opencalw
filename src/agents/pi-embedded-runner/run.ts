@@ -1348,11 +1348,6 @@ export async function runEmbeddedPiAgent(
                   systemPromptReport: attempt.systemPromptReport,
                   error: { kind: "sensitive", message: errorText },
                 },
-                didSendViaMessagingTool: attempt.didSendViaMessagingTool,
-                messagingToolSentTexts: attempt.messagingToolSentTexts,
-                messagingToolSentMediaUrls: attempt.messagingToolSentMediaUrls,
-                messagingToolSentTargets: attempt.messagingToolSentTargets,
-                successfulCronAdds: attempt.successfulCronAdds,
               };
             }
             // Handle role ordering errors with a user-friendly message
