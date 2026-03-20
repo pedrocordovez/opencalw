@@ -40,9 +40,16 @@ function repairNextRunsAfterExternalReload(params: {
 }): boolean {
   const { state, previousJobs } = params;
   const skipRecomputeJobIds = getSkipNextReloadRepairRecomputeJobIds(state);
-  skipRecomputeJobIds.clear();
   if (!state.store || !previousJobs?.length) {
     return false;
+  }
+  if (skipRecomputeJobIds.size > 0) {
+    const currentJobIds = new Set(state.store.jobs.map((job) => job.id));
+    for (const jobId of skipRecomputeJobIds) {
+      if (!currentJobIds.has(jobId)) {
+        skipRecomputeJobIds.delete(jobId);
+      }
+    }
   }
 
   const previousById = new Map(previousJobs.map((job) => [job.id, job]));
