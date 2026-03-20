@@ -22,7 +22,11 @@ import {
   createNoopLogger,
   createRunningCronServiceState,
 } from "./service.test-harness.js";
-import { computeJobNextRunAtMs, recomputeNextRunsForMaintenance } from "./service/jobs.js";
+import {
+  computeJobNextRunAtMs,
+  nextWakeAtMs,
+  recomputeNextRunsForMaintenance,
+} from "./service/jobs.js";
 import { enqueueRun, run } from "./service/ops.js";
 import { createCronServiceState, type CronEvent } from "./service/state.js";
 import {
@@ -1780,11 +1784,13 @@ describe("Cron issue regressions", () => {
     });
 
     expect(job.state.scheduleErrorCount).toBe(1);
-    expect(state.skipNextReloadRepairRecomputeJobIds?.has(job.id)).toBe(false);
+    expect(state.skipNextReloadRepairRecomputeJobIds?.has(job.id)).toBe(true);
+    expect(nextWakeAtMs(state)).toBe(endedAt + 2_000);
 
     recomputeNextRunsForMaintenance(state);
     expect(job.state.scheduleErrorCount).toBe(1);
     expect(state.skipNextReloadRepairRecomputeJobIds?.has(job.id)).toBe(false);
+    expect(nextWakeAtMs(state)).toBe(endedAt + 2_000);
   });
 
   it("keeps a future wake when apply skips immediate recompute after reload schedule error", () => {
@@ -1819,12 +1825,14 @@ describe("Cron issue regressions", () => {
     });
 
     expect(job.state.scheduleErrorCount).toBe(1);
-    expect(job.state.nextRunAtMs).toBe(endedAt + 30_000);
-    expect(state.skipNextReloadRepairRecomputeJobIds?.has(job.id)).toBe(false);
+    expect(job.state.nextRunAtMs).toBeUndefined();
+    expect(state.skipNextReloadRepairRecomputeJobIds?.has(job.id)).toBe(true);
+    expect(nextWakeAtMs(state)).toBe(endedAt + 2_000);
 
     recomputeNextRunsForMaintenance(state);
     expect(job.state.scheduleErrorCount).toBe(1);
     expect(state.skipNextReloadRepairRecomputeJobIds?.has(job.id)).toBe(false);
+    expect(nextWakeAtMs(state)).toBe(endedAt + 2_000);
   });
 
   it("force run preserves 'every' anchor while recording manual lastRunAtMs", () => {
