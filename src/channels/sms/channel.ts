@@ -1,0 +1,71 @@
+import type { OpenClawConfig } from "../../config/config.js";
+import type { ChannelConfigAdapter, ChannelOutboundAdapter } from "../plugins/types.adapters.js";
+import type { ChannelCapabilities, ChannelMeta } from "../plugins/types.core.js";
+import type { ChannelPlugin } from "../plugins/types.plugin.js";
+import { sendSmsViaNode } from "./outbound.js";
+
+const SMS_CHANNEL_ID = "sms";
+const DEFAULT_ACCOUNT_ID = "default";
+
+type ResolvedSmsAccount = {
+  accountId: string;
+  config: {
+    allowFrom?: Array<string | number>;
+  };
+};
+
+const smsMeta: ChannelMeta = {
+  id: SMS_CHANNEL_ID,
+  label: "SMS",
+  selectionLabel: "SMS (Android node)",
+  detailLabel: "SMS",
+  docsPath: "/channels/sms",
+  docsLabel: "sms",
+  blurb: "send and receive SMS via a connected Android device.",
+  systemImage: "message",
+};
+
+const smsCapabilities: ChannelCapabilities = {
+  chatTypes: ["direct"],
+};
+
+const smsConfig: ChannelConfigAdapter<ResolvedSmsAccount> = {
+  listAccountIds: () => [DEFAULT_ACCOUNT_ID],
+  resolveAccount: (cfg: OpenClawConfig, accountId?: string | null) => {
+    const id = accountId || DEFAULT_ACCOUNT_ID;
+    const smsConfig = (cfg as Record<string, unknown>).sms as Record<string, unknown> | undefined;
+    const allowFrom = smsConfig?.allowFrom as Array<string | number> | undefined;
+    return {
+      accountId: id,
+      config: {
+        allowFrom,
+      },
+    };
+  },
+  resolveAllowFrom: (params) => {
+    const smsConfig = (params.cfg as Record<string, unknown>).sms as
+      | Record<string, unknown>
+      | undefined;
+    return smsConfig?.allowFrom as Array<string | number> | undefined;
+  },
+};
+
+const smsOutbound: ChannelOutboundAdapter = {
+  deliveryMode: "gateway",
+  textChunkLimit: 1600,
+  sendText: async ({ to, text, deps }) => {
+    const result = await sendSmsViaNode({ to, text, deps });
+    return {
+      channel: SMS_CHANNEL_ID,
+      messageId: result.messageId ?? `sms-${Date.now()}`,
+    };
+  },
+};
+
+export const smsPlugin: ChannelPlugin<ResolvedSmsAccount> = {
+  id: SMS_CHANNEL_ID,
+  meta: smsMeta,
+  capabilities: smsCapabilities,
+  config: smsConfig,
+  outbound: smsOutbound,
+};
