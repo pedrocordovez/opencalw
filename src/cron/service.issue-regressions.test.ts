@@ -27,7 +27,7 @@ import {
   nextWakeAtMs,
   recomputeNextRunsForMaintenance,
 } from "./service/jobs.js";
-import { enqueueRun, run } from "./service/ops.js";
+import { enqueueRun, list, run, status } from "./service/ops.js";
 import { createCronServiceState, type CronEvent } from "./service/state.js";
 import {
   DEFAULT_JOB_TIMEOUT_MS,
@@ -1855,6 +1855,40 @@ describe("Cron issue regressions", () => {
     });
 
     expect(nextWakeAtMs(state)).toBeUndefined();
+  });
+
+  it("does not consume reload skip markers during read-only status/list maintenance", async () => {
+    const nowMs = Date.parse("2026-03-02T12:25:00.000Z");
+    const job = createIsolatedRegressionJob({
+      id: "read-only-skip-marker",
+      name: "read-only-skip-marker",
+      scheduledAt: nowMs,
+      schedule: { kind: "cron", expr: "0 7 * * *", tz: "Invalid/Timezone" },
+      payload: { kind: "agentTurn", message: "ping" },
+      state: {
+        nextRunAtMs: undefined,
+        scheduleErrorCount: 1,
+        lastError: "schedule error: previous",
+      },
+    });
+    const state = createRunningCronServiceState({
+      storePath: "/tmp/cron-read-only-skip-marker.json",
+      log: noopLogger as never,
+      nowMs: () => nowMs,
+      jobs: [job],
+    });
+    state.skipNextReloadRepairRecomputeJobIds = new Set([job.id]);
+
+    const currentStatus = await status(state);
+    expect(currentStatus.nextWakeAtMs).toBe(nowMs + 2_000);
+    expect(state.skipNextReloadRepairRecomputeJobIds.has(job.id)).toBe(true);
+
+    const jobs = await list(state, { includeDisabled: true });
+    expect(jobs).toHaveLength(1);
+    expect(state.skipNextReloadRepairRecomputeJobIds.has(job.id)).toBe(true);
+
+    recomputeNextRunsForMaintenance(state);
+    expect(state.skipNextReloadRepairRecomputeJobIds.has(job.id)).toBe(false);
   });
 
   it("does not arm 2s wake for exhausted one-shot jobs with missing nextRun", () => {

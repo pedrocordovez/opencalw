@@ -308,6 +308,22 @@ export function computeJobNextRunAtMs(job: CronJob, nowMs: number): number | und
   return isFiniteTimestamp(next) ? next : undefined;
 }
 
+export function shouldTreatUndefinedNextRunAsScheduleError(job: CronJob): boolean {
+  if (!job.enabled) {
+    return false;
+  }
+  if (job.schedule.kind === "every") {
+    return coerceFiniteScheduleNumber(job.schedule.everyMs) === undefined;
+  }
+  if (job.schedule.kind === "at") {
+    return parseAbsoluteTimeMs(job.schedule.at) === null;
+  }
+  if (job.schedule.kind === "cron") {
+    return job.schedule.expr.trim().length === 0;
+  }
+  return false;
+}
+
 export function computeJobPreviousRunAtMs(job: CronJob, nowMs: number): number | undefined {
   if (!job.enabled || job.schedule.kind !== "cron") {
     return undefined;
@@ -442,13 +458,35 @@ export function consumeSkipNextReloadRepairRecompute(
   return true;
 }
 
-function recomputeJobNextRunAtMs(params: { state: CronServiceState; job: CronJob; nowMs: number }) {
-  if (consumeSkipNextReloadRepairRecompute(params.state, params.job.id)) {
+function recomputeJobNextRunAtMs(params: {
+  state: CronServiceState;
+  job: CronJob;
+  nowMs: number;
+  consumeReloadRepairSkip?: boolean;
+}) {
+  const consumeReloadRepairSkip = params.consumeReloadRepairSkip ?? true;
+  if (
+    consumeReloadRepairSkip
+      ? consumeSkipNextReloadRepairRecompute(params.state, params.job.id)
+      : hasSkipNextReloadRepairRecompute(params.state, params.job.id)
+  ) {
     return false;
   }
   let changed = false;
   try {
     const newNext = computeJobNextRunAtMs(params.job, params.nowMs);
+    if (newNext === undefined && shouldTreatUndefinedNextRunAsScheduleError(params.job)) {
+      const err =
+        params.job.schedule.kind === "every"
+          ? new Error("invalid every schedule: everyMs must be a finite number")
+          : params.job.schedule.kind === "at"
+            ? new Error("invalid at schedule: at must be a valid absolute timestamp")
+            : new Error("invalid cron schedule: expr is required");
+      if (recordScheduleComputeError({ state: params.state, job: params.job, err })) {
+        changed = true;
+      }
+      return changed;
+    }
     if (params.job.state.nextRunAtMs !== newNext) {
       params.job.state.nextRunAtMs = newNext;
       changed = true;
@@ -492,16 +530,17 @@ export function recomputeNextRuns(state: CronServiceState): boolean {
  */
 export function recomputeNextRunsForMaintenance(
   state: CronServiceState,
-  opts?: { recomputeExpired?: boolean; nowMs?: number },
+  opts?: { recomputeExpired?: boolean; nowMs?: number; consumeReloadRepairSkip?: boolean },
 ): boolean {
   const recomputeExpired = opts?.recomputeExpired ?? false;
+  const consumeReloadRepairSkip = opts?.consumeReloadRepairSkip ?? true;
   return walkSchedulableJobs(
     state,
     ({ job, nowMs: now }) => {
       let changed = false;
       if (!isFiniteTimestamp(job.state.nextRunAtMs)) {
         // Missing or invalid nextRunAtMs is always repaired.
-        if (recomputeJobNextRunAtMs({ state, job, nowMs: now })) {
+        if (recomputeJobNextRunAtMs({ state, job, nowMs: now, consumeReloadRepairSkip })) {
           changed = true;
         }
       } else if (
@@ -514,7 +553,7 @@ export function recomputeNextRunsForMaintenance(
         const lastRun = job.state.lastRunAtMs;
         const alreadyExecutedSlot = isFiniteTimestamp(lastRun) && lastRun >= job.state.nextRunAtMs;
         if (alreadyExecutedSlot) {
-          if (recomputeJobNextRunAtMs({ state, job, nowMs: now })) {
+          if (recomputeJobNextRunAtMs({ state, job, nowMs: now, consumeReloadRepairSkip })) {
             changed = true;
           }
         }

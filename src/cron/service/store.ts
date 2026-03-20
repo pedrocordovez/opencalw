@@ -1,10 +1,13 @@
 import fs from "node:fs";
-import { parseAbsoluteTimeMs } from "../parse.js";
-import { coerceFiniteScheduleNumber } from "../schedule.js";
 import { normalizeStoredCronJobs } from "../store-migration.js";
 import { loadCronStore, saveCronStore } from "../store.js";
 import type { CronJob } from "../types.js";
-import { computeJobNextRunAtMs, recordScheduleComputeError, recomputeNextRuns } from "./jobs.js";
+import {
+  computeJobNextRunAtMs,
+  recordScheduleComputeError,
+  recomputeNextRuns,
+  shouldTreatUndefinedNextRunAsScheduleError,
+} from "./jobs.js";
 import { schedulesEqual } from "./schedule-equality.js";
 import type { CronServiceState } from "./state.js";
 
@@ -75,33 +78,6 @@ function shouldRepairColdLoadNextRun(params: { job: CronJob; nowMs: number }): b
   }
   const computeBaseMs = Math.min(nowMs, normalizedUpdatedAtMs);
   return computeBaseMs < persistedNextRunAtMs;
-}
-
-function parseAtScheduleMs(schedule: Extract<CronJob["schedule"], { kind: "at" }>): number | null {
-  const legacy = schedule as { at?: string; atMs?: number | string };
-  if (typeof legacy.atMs === "number" && Number.isFinite(legacy.atMs) && legacy.atMs > 0) {
-    return legacy.atMs;
-  }
-  if (typeof legacy.atMs === "string") {
-    return parseAbsoluteTimeMs(legacy.atMs);
-  }
-  if (typeof legacy.at === "string") {
-    return parseAbsoluteTimeMs(legacy.at);
-  }
-  return null;
-}
-
-function shouldTreatUndefinedNextRunAsScheduleError(job: CronJob): boolean {
-  if (!job.enabled) {
-    return false;
-  }
-  if (job.schedule.kind === "every") {
-    return coerceFiniteScheduleNumber(job.schedule.everyMs) === undefined;
-  }
-  if (job.schedule.kind === "at") {
-    return parseAtScheduleMs(job.schedule) === null;
-  }
-  return false;
 }
 
 function repairNextRunsAfterExternalReload(params: {
