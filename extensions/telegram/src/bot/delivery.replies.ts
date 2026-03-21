@@ -254,6 +254,7 @@ async function deliverMediaGroupReply(params: {
       thread: params.thread,
       textMode: "html",
       plainText: carrierText || "\u200B",
+      linkPreview: params.linkPreview,
       silent: params.silent,
       replyMarkup: params.replyMarkup,
     });
