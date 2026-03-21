@@ -16,6 +16,10 @@ by the community, published on npm, and installable with a single command.
 openclaw plugins install <npm-spec>
 ```
 
+- **Cognee Memory** — Cognee memory plugin with automatic recall before agent runs and auto-indexing of workspace memory files
+  npm: `@cognee/cognee-openclaw`
+  repo: `https://github.com/hande-k/cognee-integrations`
+  install: `openclaw plugins install @cognee/cognee-openclaw`
 ## Listed plugins
 
 ### Codex App Server Bridge
