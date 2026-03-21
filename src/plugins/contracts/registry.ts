@@ -34,7 +34,10 @@ import volcenginePlugin from "../../../extensions/volcengine/index.js";
 import xaiPlugin from "../../../extensions/xai/index.js";
 import xiaomiPlugin from "../../../extensions/xiaomi/index.js";
 import zaiPlugin from "../../../extensions/zai/index.js";
-import { bundledWebSearchPluginRegistrations } from "../../bundled-web-search-registry.js";
+import {
+  bundledWebSearchPluginRegistrations,
+  getLoadedBundledPluginIds,
+} from "../../bundled-web-search-registry.js";
 import { createCapturedPluginRegistration } from "../captured-registration.js";
 import { resolvePluginProviders } from "../providers.js";
 import type {
@@ -76,11 +79,33 @@ type PluginRegistrationContractEntry = {
   toolNames: string[];
 };
 
-const bundledWebSearchPlugins: Array<RegistrablePlugin & { credentialValue: unknown }> =
-  bundledWebSearchPluginRegistrations.map(({ plugin, credentialValue }) => ({
-    ...plugin,
-    credentialValue,
-  }));
+let bundledWebSearchPluginsCache: Array<RegistrablePlugin & { credentialValue: unknown }> | null =
+  null;
+
+function loadBundledWebSearchPlugins(): Array<RegistrablePlugin & { credentialValue: unknown }> {
+  if (!bundledWebSearchPluginsCache) {
+    // Only load plugins that are already loaded
+    const loadedIds = new Set(getLoadedBundledPluginIds());
+    bundledWebSearchPluginsCache = bundledWebSearchPluginRegistrations
+      .filter((entry) => {
+        // Check if this plugin's ID is in the loaded set
+        return (
+          (loadedIds.has("brave") && entry.credentialValue === "BSA-test") ||
+          (loadedIds.has("firecrawl") && entry.credentialValue === "fc-test") ||
+          (loadedIds.has("google") && entry.credentialValue === "AIza-test") ||
+          (loadedIds.has("moonshot") && entry.credentialValue === "sk-test") ||
+          (loadedIds.has("perplexity") && entry.credentialValue === "pplx-test") ||
+          (loadedIds.has("tavily") && entry.credentialValue === "tvly-test") ||
+          (loadedIds.has("xai") && entry.credentialValue === "xai-test")
+        );
+      })
+      .map(({ plugin, credentialValue }) => ({
+        ...plugin,
+        credentialValue,
+      }));
+  }
+  return bundledWebSearchPluginsCache;
+}
 const bundledSpeechPlugins: RegistrablePlugin[] = [elevenLabsPlugin, microsoftPlugin, openAIPlugin];
 
 const bundledMediaUnderstandingPlugins: RegistrablePlugin[] = [
@@ -291,7 +316,7 @@ export function resolveProviderContractProvidersForPluginIds(
 
 function loadWebSearchProviderContractRegistry(): WebSearchProviderContractEntry[] {
   if (!webSearchProviderContractRegistryCache) {
-    webSearchProviderContractRegistryCache = bundledWebSearchPlugins.flatMap((plugin) => {
+    webSearchProviderContractRegistryCache = loadBundledWebSearchPlugins().flatMap((plugin) => {
       const captured = captureRegistrations(plugin);
       return captured.webSearchProviders.map((provider) => ({
         pluginId: plugin.id,
@@ -383,12 +408,19 @@ const bundledProviderPlugins = dedupePlugins([
   zaiPlugin,
 ]);
 
-const bundledPluginRegistrationList = dedupePlugins([
-  ...bundledSpeechPlugins,
-  ...bundledMediaUnderstandingPlugins,
-  ...bundledImageGenerationPlugins,
-  ...bundledWebSearchPlugins,
-]);
+let bundledPluginRegistrationListCache: RegistrablePlugin[] | null = null;
+
+function loadBundledPluginRegistrationList(): RegistrablePlugin[] {
+  if (!bundledPluginRegistrationListCache) {
+    bundledPluginRegistrationListCache = dedupePlugins([
+      ...bundledSpeechPlugins,
+      ...bundledMediaUnderstandingPlugins,
+      ...bundledImageGenerationPlugins,
+      ...loadBundledWebSearchPlugins(),
+    ]);
+  }
+  return bundledPluginRegistrationListCache;
+}
 
 function mergeIds(existing: string[], next: string[]): string[] {
   return next.length > 0 ? next : existing;
@@ -446,7 +478,7 @@ function mergeProviderContractRegistrations(
 function loadPluginRegistrationContractRegistry(): PluginRegistrationContractEntry[] {
   if (!pluginRegistrationContractRegistryCache) {
     const entries: PluginRegistrationContractEntry[] = [];
-    for (const plugin of bundledPluginRegistrationList) {
+    for (const plugin of loadBundledPluginRegistrationList()) {
       const captured = captureRegistrations(plugin);
       upsertPluginRegistrationContractEntry(entries, {
         pluginId: plugin.id,
