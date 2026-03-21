@@ -2554,6 +2554,7 @@ export async function runEmbeddedAttempt(
       const {
         assistantTexts,
         toolMetas,
+        getTotalToolCallCount,
         unsubscribe,
         waitForCompactionRetry,
         isCompactionInFlight,
@@ -3071,6 +3072,7 @@ export async function runEmbeddedAttempt(
         // This is fire-and-forget, so we don't await
         // Run even on compaction timeout so plugins can log/cleanup
         if (hookRunner?.hasHooks("agent_end")) {
+          const usage = getUsageTotals?.();
           hookRunner
             .runAgentEnd(
               {
@@ -3078,6 +3080,16 @@ export async function runEmbeddedAttempt(
                 success: !aborted && !promptError,
                 error: promptError ? describeUnknownError(promptError) : undefined,
                 durationMs: Date.now() - promptStartedAt,
+                tokenUsage: usage
+                  ? {
+                      input: usage.input,
+                      output: usage.output,
+                      cacheRead: usage.cacheRead,
+                      cacheWrite: usage.cacheWrite,
+                      total: usage.total,
+                    }
+                  : undefined,
+                toolCallCount: getTotalToolCallCount(),
               },
               {
                 agentId: hookAgentId,
