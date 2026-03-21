@@ -1,7 +1,14 @@
-import { resolveEnvApiKey } from "../agents/model-auth.js";
+import {
+  loadAuthProfileStore,
+  resolveApiKeyForProfile,
+  resolveAuthProfileOrder,
+  type AuthProfileStore,
+} from "../agents/auth-profiles.js";
+import { resolveEnvApiKey, resolveUsableCustomProviderApiKey } from "../agents/model-auth.js";
 import type { OpenClawConfig } from "../config/types.js";
 import {
   isValidEnvSecretRefId,
+  parseEnvTemplateSecretRef,
   type SecretInput,
   type SecretRef,
 } from "../config/types.secrets.js";
@@ -135,6 +142,118 @@ function resolveRefFallbackInput(params: {
     },
     resolvedValue: value,
   };
+}
+
+async function loadScopedAuthProfileStore(agentDir?: string): Promise<AuthProfileStore> {
+  if (!agentDir) {
+    return loadAuthProfileStore();
+  }
+
+  const previousOpenClawAgentDir = process.env.OPENCLAW_AGENT_DIR;
+  const previousPiCodingAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.OPENCLAW_AGENT_DIR = agentDir;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  try {
+    return loadAuthProfileStore();
+  } finally {
+    if (previousOpenClawAgentDir === undefined) {
+      delete process.env.OPENCLAW_AGENT_DIR;
+    } else {
+      process.env.OPENCLAW_AGENT_DIR = previousOpenClawAgentDir;
+    }
+    if (previousPiCodingAgentDir === undefined) {
+      delete process.env.PI_CODING_AGENT_DIR;
+    } else {
+      process.env.PI_CODING_AGENT_DIR = previousPiCodingAgentDir;
+    }
+  }
+}
+
+async function resolveExistingProviderApiKey(params: {
+  config: OpenClawConfig;
+  provider: string;
+  agentDir?: string;
+}): Promise<{ apiKey: string; source: string; credential: SecretInput } | null> {
+  try {
+    const store = await loadScopedAuthProfileStore(params.agentDir);
+    const orderedProfiles = resolveAuthProfileOrder({
+      cfg: params.config,
+      store,
+      provider: params.provider,
+    });
+    const candidateProfileIds = new Set<string>(orderedProfiles);
+
+    for (const [profileId, profile] of Object.entries(store.profiles)) {
+      if (profile?.type === "api_key" && profile.provider === params.provider) {
+        candidateProfileIds.add(profileId);
+      }
+    }
+
+    for (const profileId of candidateProfileIds) {
+      const profile = store.profiles[profileId];
+      if (profile?.type !== "api_key") {
+        continue;
+      }
+      try {
+        const resolved = await resolveApiKeyForProfile({
+          cfg: params.config,
+          store,
+          profileId,
+          agentDir: params.agentDir,
+        });
+        if (!resolved?.apiKey) {
+          continue;
+        }
+        return {
+          apiKey: resolved.apiKey,
+          source: `profile:${profileId}`,
+          credential: (() => {
+            if (profile.keyRef) {
+              return profile.keyRef;
+            }
+            if (typeof profile.key === "string" && profile.key.trim().length > 0) {
+              const inlineEnvRef = parseEnvTemplateSecretRef(
+                profile.key,
+                resolveDefaultSecretProviderAlias(params.config, "env", {
+                  preferFirstProviderForSource: true,
+                }),
+              );
+              return inlineEnvRef ?? profile.key;
+            }
+            return resolved.apiKey;
+          })(),
+        };
+      } catch {
+        continue;
+      }
+    }
+
+    const envKey = resolveEnvApiKey(params.provider);
+    if (envKey && !envKey.source.includes("OAUTH_TOKEN")) {
+      return {
+        apiKey: envKey.apiKey,
+        source: envKey.source,
+        credential: envKey.apiKey,
+      };
+    }
+
+    const configApiKey = resolveUsableCustomProviderApiKey({
+      cfg: params.config,
+      provider: params.provider,
+      env: process.env,
+    });
+    if (configApiKey) {
+      return {
+        apiKey: configApiKey.apiKey,
+        source: configApiKey.source,
+        credential: configApiKey.apiKey,
+      };
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export async function promptSecretRefForSetup(params: {
@@ -398,6 +517,7 @@ export async function ensureApiKeyFromOptionEnvOrPrompt(params: {
   tokenProvider: string | undefined;
   secretInputMode?: SecretInputMode;
   config: OpenClawConfig;
+  agentDir?: string;
   expectedProviders: string[];
   provider: string;
   envLabel: string;
@@ -427,6 +547,7 @@ export async function ensureApiKeyFromOptionEnvOrPrompt(params: {
 
   return await ensureApiKeyFromEnvOrPrompt({
     config: params.config,
+    agentDir: params.agentDir,
     provider: params.provider,
     envLabel: params.envLabel,
     promptMessage: params.promptMessage,
@@ -440,6 +561,7 @@ export async function ensureApiKeyFromOptionEnvOrPrompt(params: {
 
 export async function ensureApiKeyFromEnvOrPrompt(params: {
   config: OpenClawConfig;
+  agentDir?: string;
   provider: string;
   envLabel: string;
   promptMessage: string;
@@ -454,6 +576,11 @@ export async function ensureApiKeyFromEnvOrPrompt(params: {
     explicitMode: params.secretInputMode,
   });
   const envKey = resolveEnvApiKey(params.provider);
+  const existingApiKey = await resolveExistingProviderApiKey({
+    config: params.config,
+    provider: params.provider,
+    agentDir: params.agentDir,
+  });
 
   if (selectedMode === "ref") {
     if (typeof params.prompter.select !== "function") {
@@ -475,14 +602,18 @@ export async function ensureApiKeyFromEnvOrPrompt(params: {
     return resolved.resolvedValue;
   }
 
-  if (envKey && selectedMode === "plaintext") {
+  if (existingApiKey && selectedMode === "plaintext") {
+    const existingCredentialLabel =
+      existingApiKey.source.startsWith("env:") || existingApiKey.source.startsWith("shell env:")
+        ? params.envLabel
+        : `${params.provider} credentials`;
     const useExisting = await params.prompter.confirm({
-      message: `Use existing ${params.envLabel} (${envKey.source}, ${formatApiKeyPreview(envKey.apiKey)})?`,
+      message: `Use existing ${existingCredentialLabel} (${existingApiKey.source}, ${formatApiKeyPreview(existingApiKey.apiKey)})?`,
       initialValue: true,
     });
     if (useExisting) {
-      await params.setCredential(envKey.apiKey, selectedMode);
-      return envKey.apiKey;
+      await params.setCredential(existingApiKey.credential, selectedMode);
+      return existingApiKey.apiKey;
     }
   }
 

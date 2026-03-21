@@ -1,4 +1,6 @@
+import fs from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { authProfilePathForAgent, setupAuthTestEnv } from "../../test/helpers/auth-wizard.js";
 import type { WizardPrompter } from "../wizard/prompts.js";
 import {
   ensureApiKeyFromOptionEnvOrPrompt,
@@ -53,6 +55,7 @@ function createPromptAndCredentialSpies(params?: { confirmResult?: boolean; text
 
 async function ensureMinimaxApiKey(params: {
   config?: Parameters<typeof ensureApiKeyFromEnvOrPrompt>[0]["config"];
+  agentDir?: Parameters<typeof ensureApiKeyFromEnvOrPrompt>[0]["agentDir"];
   confirm: WizardPrompter["confirm"];
   note?: WizardPrompter["note"];
   select?: WizardPrompter["select"];
@@ -62,6 +65,7 @@ async function ensureMinimaxApiKey(params: {
 }) {
   return await ensureMinimaxApiKeyInternal({
     config: params.config,
+    agentDir: params.agentDir,
     prompter: createPrompter({
       confirm: params.confirm,
       note: params.note,
@@ -75,12 +79,14 @@ async function ensureMinimaxApiKey(params: {
 
 async function ensureMinimaxApiKeyInternal(params: {
   config?: Parameters<typeof ensureApiKeyFromEnvOrPrompt>[0]["config"];
+  agentDir?: Parameters<typeof ensureApiKeyFromEnvOrPrompt>[0]["agentDir"];
   prompter: WizardPrompter;
   secretInputMode?: Parameters<typeof ensureApiKeyFromEnvOrPrompt>[0]["secretInputMode"];
   setCredential: Parameters<typeof ensureApiKeyFromEnvOrPrompt>[0]["setCredential"];
 }) {
   return await ensureApiKeyFromEnvOrPrompt({
     config: params.config ?? {},
+    agentDir: params.agentDir,
     provider: "minimax",
     envLabel: "MINIMAX_API_KEY",
     promptMessage: "Enter key",
@@ -94,6 +100,7 @@ async function ensureMinimaxApiKeyInternal(params: {
 
 async function ensureMinimaxApiKeyWithEnvRefPrompter(params: {
   config?: Parameters<typeof ensureApiKeyFromEnvOrPrompt>[0]["config"];
+  agentDir?: Parameters<typeof ensureApiKeyFromEnvOrPrompt>[0]["agentDir"];
   note: WizardPrompter["note"];
   select: WizardPrompter["select"];
   setCredential: Parameters<typeof ensureApiKeyFromEnvOrPrompt>[0]["setCredential"];
@@ -101,6 +108,7 @@ async function ensureMinimaxApiKeyWithEnvRefPrompter(params: {
 }) {
   return await ensureMinimaxApiKeyInternal({
     config: params.config,
+    agentDir: params.agentDir,
     prompter: createPrompter({ select: params.select, text: params.text, note: params.note }),
     secretInputMode: "ref", // pragma: allowlist secret
     setCredential: params.setCredential,
@@ -147,6 +155,7 @@ function expectMinimaxEnvRefCredentialStored(setCredential: ReturnType<typeof vi
 async function ensureWithOptionEnvOrPrompt(params: {
   token: string;
   tokenProvider: string;
+  agentDir?: Parameters<typeof ensureApiKeyFromOptionEnvOrPrompt>[0]["agentDir"];
   expectedProviders: string[];
   provider: string;
   envLabel: string;
@@ -161,6 +170,7 @@ async function ensureWithOptionEnvOrPrompt(params: {
     token: params.token,
     tokenProvider: params.tokenProvider,
     config: {},
+    agentDir: params.agentDir,
     expectedProviders: params.expectedProviders,
     provider: params.provider,
     envLabel: params.envLabel,
@@ -218,6 +228,26 @@ describe("maybeApplyApiKeyFromOption", () => {
 });
 
 describe("ensureApiKeyFromEnvOrPrompt", () => {
+  it("prefers provider API key env vars over oauth env vars for reuse", async () => {
+    process.env.MINIMAX_OAUTH_TOKEN = "oauth-token";
+    process.env.MINIMAX_API_KEY = "api-key";
+
+    const { confirm, text, setCredential } = createPromptAndCredentialSpies({
+      confirmResult: true,
+      textResult: "prompt-key",
+    });
+
+    const result = await ensureMinimaxApiKey({
+      confirm,
+      text,
+      setCredential,
+    });
+
+    expect(result).toBe("api-key");
+    expect(setCredential).toHaveBeenCalledWith("api-key", "plaintext");
+    expect(text).not.toHaveBeenCalled();
+  });
+
   it("uses env credential when user confirms", async () => {
     const { result, setCredential, text } = await runEnsureMinimaxApiKeyFlow({
       confirmResult: true,
@@ -406,5 +436,171 @@ describe("ensureApiKeyFromOptionEnvOrPrompt", () => {
     expect(confirm).toHaveBeenCalled();
     expect(text).not.toHaveBeenCalled();
     expect(setCredential).toHaveBeenCalledWith("env-key", "plaintext");
+  });
+
+  it("reuses the first ordered API-key profile from the scoped agent store", async () => {
+    const { stateDir, agentDir } = await setupAuthTestEnv("openclaw-auth-order-", {
+      agentSubdir: "agents/minimax",
+    });
+    await fs.writeFile(
+      authProfilePathForAgent(agentDir),
+      JSON.stringify(
+        {
+          version: 1,
+          profiles: {
+            "minimax:default": { type: "api_key", provider: "minimax", key: "default-key" },
+            "minimax:alt": { type: "api_key", provider: "minimax", key: "alt-key" },
+          },
+          order: {
+            minimax: ["minimax:alt", "minimax:default"],
+          },
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+
+    delete process.env.MINIMAX_API_KEY;
+    delete process.env.MINIMAX_OAUTH_TOKEN;
+    const { confirm, text, setCredential } = createPromptAndCredentialSpies({
+      confirmResult: true,
+      textResult: "prompt-key",
+    });
+
+    try {
+      const result = await ensureMinimaxApiKey({
+        agentDir,
+        confirm,
+        text,
+        setCredential,
+        config: {
+          auth: {
+            profiles: {
+              "minimax:default": { provider: "minimax", mode: "api_key" },
+              "minimax:alt": { provider: "minimax", mode: "api_key" },
+            },
+          },
+        },
+      });
+
+      expect(result).toBe("alt-key");
+      expect(confirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining("profile:minimax:alt"),
+        }),
+      );
+      expect(setCredential).toHaveBeenCalledWith("alt-key", "plaintext");
+      expect(text).not.toHaveBeenCalled();
+    } finally {
+      await fs.rm(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves inline env refs when reusing a stored profile key", async () => {
+    const { stateDir, agentDir } = await setupAuthTestEnv("openclaw-auth-inline-ref-", {
+      agentSubdir: "agents/minimax",
+    });
+    process.env.MINIMAX_API_KEY = "inline-env-key"; // pragma: allowlist secret
+    delete process.env.MINIMAX_OAUTH_TOKEN;
+    await fs.writeFile(
+      authProfilePathForAgent(agentDir),
+      JSON.stringify(
+        {
+          version: 1,
+          profiles: {
+            "minimax:default": {
+              type: "api_key",
+              provider: "minimax",
+              key: "${MINIMAX_API_KEY}",
+            },
+          },
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+
+    const { confirm, text, setCredential } = createPromptAndCredentialSpies({
+      confirmResult: true,
+      textResult: "prompt-key",
+    });
+
+    try {
+      const result = await ensureMinimaxApiKey({
+        agentDir,
+        confirm,
+        text,
+        setCredential,
+        config: {
+          secrets: {
+            providers: {
+              shellenv: { source: "env" },
+            },
+            defaults: {
+              env: "shellenv",
+            },
+          },
+          auth: {
+            profiles: {
+              "minimax:default": { provider: "minimax", mode: "api_key" },
+            },
+          },
+        },
+      });
+
+      expect(result).toBe("inline-env-key");
+      expect(setCredential).toHaveBeenCalledWith(
+        { source: "env", provider: "shellenv", id: "MINIMAX_API_KEY" },
+        "plaintext",
+      );
+      expect(text).not.toHaveBeenCalled();
+    } finally {
+      await fs.rm(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not reuse the main agent store for a secondary agent prompt", async () => {
+    const { stateDir, agentDir: mainAgentDir } = await setupAuthTestEnv("openclaw-auth-scope-");
+    const agentDir = `${stateDir}/agents/minimax`;
+    await fs.mkdir(agentDir, { recursive: true });
+    await fs.writeFile(
+      authProfilePathForAgent(mainAgentDir),
+      JSON.stringify(
+        {
+          version: 1,
+          profiles: {
+            "minimax:default": { type: "api_key", provider: "minimax", key: "main-key" },
+          },
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+
+    delete process.env.MINIMAX_API_KEY;
+    delete process.env.MINIMAX_OAUTH_TOKEN;
+    const { confirm, text, setCredential } = createPromptAndCredentialSpies({
+      confirmResult: true,
+      textResult: "  prompted-key  ",
+    });
+
+    try {
+      const result = await ensureMinimaxApiKey({
+        agentDir,
+        confirm,
+        text,
+        setCredential,
+      });
+
+      expect(result).toBe("prompted-key");
+      expect(confirm).not.toHaveBeenCalled();
+      expect(text).toHaveBeenCalled();
+      expect(setCredential).toHaveBeenCalledWith("prompted-key", "plaintext");
+    } finally {
+      await fs.rm(stateDir, { recursive: true, force: true });
+    }
   });
 });
