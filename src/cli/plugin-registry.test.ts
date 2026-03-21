@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   loadOpenClawPlugins: vi.fn(),
   loadPluginManifestRegistry: vi.fn(),
   getActivePluginRegistry: vi.fn(),
+  resolveConfiguredChannelPluginIds: vi.fn(() => ["telegram"]),
+  resolveChannelPluginIds: vi.fn(() => ["telegram", "slack"]),
 }));
 
 vi.mock("../agents/agent-scope.js", () => ({
@@ -28,6 +30,11 @@ vi.mock("../plugins/manifest-registry.js", () => ({
 
 vi.mock("../plugins/runtime.js", () => ({
   getActivePluginRegistry: mocks.getActivePluginRegistry,
+}));
+
+vi.mock("../plugins/channel-plugin-ids.js", () => ({
+  resolveConfiguredChannelPluginIds: mocks.resolveConfiguredChannelPluginIds,
+  resolveChannelPluginIds: mocks.resolveChannelPluginIds,
 }));
 
 describe("ensurePluginRegistryLoaded", () => {

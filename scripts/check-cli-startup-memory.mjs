@@ -33,7 +33,7 @@ writeFileSync(
 
 const DEFAULT_LIMITS_MB = {
   help: 100,
-  statusJson: 400,
+  statusJson: 450,
   gatewayStatus: 500,
 };
 

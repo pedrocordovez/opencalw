@@ -112,8 +112,15 @@ function resolveNodeId(nodes: NodeSummary[], query?: string): string {
     if (matches.length === 0) {
       throw new Error(`unknown node: ${trimmed}${known ? ` (known: ${known})` : ""}`);
     }
+    // Re-pair/reinstall flows can leave multiple nodes with the same display name.
+    // Prefer a unique connected match when available.
+    const connectedMatches = matches.filter((node) => node.connected === true);
+    const tiebroken = connectedMatches.length > 0 ? connectedMatches : matches;
+    if (tiebroken.length === 1) {
+      return tiebroken[0].nodeId;
+    }
     throw new Error(
-      `ambiguous node: ${trimmed} (matches: ${matches
+      `ambiguous node: ${trimmed} (matches: ${tiebroken
         .map((node) => node.displayName || node.remoteIp || node.nodeId)
         .join(", ")})`,
     );
