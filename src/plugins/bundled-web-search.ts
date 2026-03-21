@@ -1,4 +1,8 @@
-import { bundledWebSearchPluginRegistrations } from "../bundled-web-search-registry.js";
+import {
+  bundledWebSearchPluginRegistrations,
+  getBundledPluginIds,
+  loadAllBundledPlugins,
+} from "../bundled-web-search-registry.js";
 import { capturePluginRegistration } from "./captured-registration.js";
 import type { PluginLoadOptions } from "./loader.js";
 import { loadPluginManifestRegistry } from "./manifest-registry.js";
@@ -9,16 +13,6 @@ type BundledWebSearchPluginRegistration = (typeof bundledWebSearchPluginRegistra
 
 let bundledWebSearchProvidersCache: BundledWebSearchProviderEntry[] | null = null;
 let bundledWebSearchPluginIdsCache: string[] | null = null;
-
-const KNOWN_BUNDLED_WEB_SEARCH_PLUGIN_IDS = [
-  "brave",
-  "firecrawl",
-  "google",
-  "moonshot",
-  "perplexity",
-  "tavily",
-  "xai",
-] as const;
 
 function resolveBundledWebSearchPlugin(
   entry: BundledWebSearchPluginRegistration,
@@ -47,27 +41,16 @@ function listBundledWebSearchPluginRegistrations() {
 
 function loadBundledWebSearchPluginIds(): string[] {
   if (!bundledWebSearchPluginIdsCache) {
-    // Use known IDs first to avoid loading plugins on startup
-    bundledWebSearchPluginIdsCache = [...KNOWN_BUNDLED_WEB_SEARCH_PLUGIN_IDS];
+    // Use getBundledPluginIds() which returns known IDs without loading plugins
+    bundledWebSearchPluginIdsCache = getBundledPluginIds().toSorted((left, right) =>
+      left.localeCompare(right),
+    );
   }
   return bundledWebSearchPluginIdsCache;
 }
 
 export function listBundledWebSearchPluginIds(): string[] {
   return loadBundledWebSearchPluginIds();
-}
-
-function loadBundledWebSearchProviders(): BundledWebSearchProviderEntry[] {
-  if (!bundledWebSearchProvidersCache) {
-    bundledWebSearchProvidersCache = listBundledWebSearchPluginRegistrations().flatMap(
-      ({ plugin }) =>
-        capturePluginRegistration(plugin).webSearchProviders.map((provider) => ({
-          ...provider,
-          pluginId: plugin.id,
-        })),
-    );
-  }
-  return bundledWebSearchProvidersCache;
 }
 
 export function resolveBundledWebSearchPluginIds(params: {
@@ -88,7 +71,24 @@ export function resolveBundledWebSearchPluginIds(params: {
 }
 
 export function listBundledWebSearchProviders(): PluginWebSearchProviderEntry[] {
-  return loadBundledWebSearchProviders();
+  // Return cached providers if available, otherwise empty array
+  return bundledWebSearchProvidersCache ?? [];
+}
+
+export async function listBundledWebSearchProvidersAsync(): Promise<
+  PluginWebSearchProviderEntry[]
+> {
+  if (!bundledWebSearchProvidersCache) {
+    await loadAllBundledPlugins();
+    bundledWebSearchProvidersCache = listBundledWebSearchPluginRegistrations().flatMap(
+      ({ plugin }) =>
+        capturePluginRegistration(plugin).webSearchProviders.map((provider) => ({
+          ...provider,
+          pluginId: plugin.id,
+        })),
+    );
+  }
+  return bundledWebSearchProvidersCache;
 }
 
 export function resolveBundledWebSearchPluginId(
@@ -97,5 +97,19 @@ export function resolveBundledWebSearchPluginId(
   if (!providerId) {
     return undefined;
   }
-  return loadBundledWebSearchProviders().find((provider) => provider.id === providerId)?.pluginId;
+  // Check if plugin is loaded
+  if (!bundledWebSearchProvidersCache) {
+    return undefined;
+  }
+  return bundledWebSearchProvidersCache.find((provider) => provider.id === providerId)?.pluginId;
+}
+
+export async function resolveBundledWebSearchPluginIdAsync(
+  providerId: string | undefined,
+): Promise<string | undefined> {
+  if (!providerId) {
+    return undefined;
+  }
+  const providers = await listBundledWebSearchProvidersAsync();
+  return providers.find((provider) => provider.id === providerId)?.pluginId;
 }
