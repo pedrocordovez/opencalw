@@ -2,7 +2,11 @@ import type { AgentMessage } from "@mariozechner/pi-agent-core";
 import type { ImageContent } from "@mariozechner/pi-ai";
 import { describe, expect, it } from "vitest";
 import { castAgentMessage } from "../../test-helpers/agent-message-fixtures.js";
-import { PRUNED_HISTORY_IMAGE_MARKER, pruneProcessedHistoryImages } from "./history-image-prune.js";
+import {
+  PRUNED_HISTORY_IMAGE_MARKER,
+  pruneProcessedHistoryImages,
+  stripImageContentForPersistence,
+} from "./history-image-prune.js";
 
 function expectArrayMessageContent(
   message: AgentMessage | undefined,
@@ -90,5 +94,90 @@ describe("pruneProcessedHistoryImages", () => {
     expect(didMutate).toBe(false);
     const firstUser = messages[0] as Extract<AgentMessage, { role: "user" }> | undefined;
     expect(firstUser?.content).toBe("noop");
+  });
+});
+
+describe("stripImageContentForPersistence", () => {
+  const image: ImageContent = { type: "image", data: "abc123base64data", mimeType: "image/png" };
+
+  it("replaces image blocks in user messages with text marker", () => {
+    const msg = castAgentMessage({
+      role: "user",
+      content: [{ type: "text", text: "Look at this" }, { ...image }],
+    });
+    const result = stripImageContentForPersistence(msg);
+    const content = (result as { content: unknown[] }).content;
+    expect(content).toHaveLength(2);
+    expect(content[0]).toMatchObject({ type: "text", text: "Look at this" });
+    expect(content[1]).toMatchObject({ type: "text", text: PRUNED_HISTORY_IMAGE_MARKER });
+  });
+
+  it("does not mutate the original message", () => {
+    const msg = castAgentMessage({
+      role: "user",
+      content: [{ type: "text", text: "photo" }, { ...image }],
+    });
+    const result = stripImageContentForPersistence(msg);
+    expect(result).not.toBe(msg);
+    const originalContent = (msg as { content: unknown[] }).content;
+    expect(originalContent[1]).toMatchObject({ type: "image", data: "abc123base64data" });
+  });
+
+  it("returns message as-is for assistant role", () => {
+    const msg = castAgentMessage({
+      role: "assistant",
+      content: [{ type: "text", text: "reply" }, { ...image }],
+    });
+    const result = stripImageContentForPersistence(msg);
+    expect(result).toBe(msg);
+  });
+
+  it("replaces image blocks in toolResult messages", () => {
+    const msg = castAgentMessage({
+      role: "toolResult",
+      content: [{ type: "text", text: "screenshot taken" }, { ...image }],
+    });
+    const result = stripImageContentForPersistence(msg);
+    const content = (result as { content: unknown[] }).content;
+    expect(content).toHaveLength(2);
+    expect(content[0]).toMatchObject({ type: "text", text: "screenshot taken" });
+    expect(content[1]).toMatchObject({ type: "text", text: PRUNED_HISTORY_IMAGE_MARKER });
+  });
+
+  it("returns message as-is when content has no images", () => {
+    const msg = castAgentMessage({
+      role: "user",
+      content: [{ type: "text", text: "just text" }],
+    });
+    const result = stripImageContentForPersistence(msg);
+    expect(result).toBe(msg);
+  });
+
+  it("returns message as-is when content is a string", () => {
+    const msg = castAgentMessage({
+      role: "user",
+      content: "plain text",
+    });
+    const result = stripImageContentForPersistence(msg);
+    expect(result).toBe(msg);
+  });
+
+  it("handles multiple image blocks", () => {
+    const msg = castAgentMessage({
+      role: "user",
+      content: [
+        { type: "text", text: "photos" },
+        { ...image },
+        { type: "text", text: "more" },
+        { ...image },
+      ],
+    });
+    const result = stripImageContentForPersistence(msg);
+    const content = (result as { content: unknown[] }).content;
+    expect(content).toHaveLength(4);
+    expect(content[0]).toMatchObject({ type: "text", text: "photos" });
+    expect(content[1]).toMatchObject({ type: "text", text: PRUNED_HISTORY_IMAGE_MARKER });
+    expect(content[2]).toMatchObject({ type: "text", text: "more" });
+    expect(content[3]).toMatchObject({ type: "text", text: PRUNED_HISTORY_IMAGE_MARKER });
   });
 });
