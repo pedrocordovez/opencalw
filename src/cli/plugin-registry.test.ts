@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   loadOpenClawPlugins: vi.fn(),
   loadPluginManifestRegistry: vi.fn(),
   getActivePluginRegistry: vi.fn(),
+  resolveConfiguredChannelPluginIds: vi.fn(() => ["telegram"]),
+  resolveChannelPluginIds: vi.fn(() => ["telegram", "slack"]),
 }));
 
 vi.mock("../agents/agent-scope.js", () => ({
@@ -30,13 +32,18 @@ vi.mock("../plugins/runtime.js", () => ({
   getActivePluginRegistry: mocks.getActivePluginRegistry,
 }));
 
+vi.mock("../plugins/channel-plugin-ids.js", () => ({
+  resolveConfiguredChannelPluginIds: mocks.resolveConfiguredChannelPluginIds,
+  resolveChannelPluginIds: mocks.resolveChannelPluginIds,
+}));
+
 describe("ensurePluginRegistryLoaded", () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
     mocks.loadConfig.mockReturnValue({
       plugins: { enabled: true },
-      channels: { telegram: { enabled: false } },
+      channels: { telegram: { enabled: true } },
     });
     mocks.loadPluginManifestRegistry.mockReturnValue({
       plugins: [
@@ -59,7 +66,7 @@ describe("ensurePluginRegistryLoaded", () => {
 
     expect(mocks.loadOpenClawPlugins).toHaveBeenCalledWith(
       expect.objectContaining({
-        onlyPluginIds: [],
+        onlyPluginIds: ["telegram"],
         throwOnLoadError: true,
       }),
     );
@@ -86,11 +93,36 @@ describe("ensurePluginRegistryLoaded", () => {
     expect(mocks.loadOpenClawPlugins).toHaveBeenCalledTimes(2);
     expect(mocks.loadOpenClawPlugins).toHaveBeenNthCalledWith(
       1,
-      expect.objectContaining({ onlyPluginIds: [], throwOnLoadError: true }),
+      expect.objectContaining({
+        config: expect.objectContaining({
+          channels: { telegram: { enabled: true } },
+          plugins: { enabled: true },
+        }),
+        workspaceDir: "/tmp/workspace",
+        logger: expect.objectContaining({
+          info: expect.any(Function),
+          warn: expect.any(Function),
+          error: expect.any(Function),
+          debug: expect.any(Function),
+        }),
+        onlyPluginIds: ["telegram"],
+        throwOnLoadError: true,
+      }),
     );
     expect(mocks.loadOpenClawPlugins).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
+        config: expect.objectContaining({
+          channels: { telegram: { enabled: true } },
+          plugins: { enabled: true },
+        }),
+        workspaceDir: "/tmp/workspace",
+        logger: expect.objectContaining({
+          info: expect.any(Function),
+          warn: expect.any(Function),
+          error: expect.any(Function),
+          debug: expect.any(Function),
+        }),
         onlyPluginIds: ["telegram", "slack"],
         throwOnLoadError: true,
       }),

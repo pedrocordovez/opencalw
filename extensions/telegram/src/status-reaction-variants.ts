@@ -108,7 +108,10 @@ const STATUS_REACTION_EMOJI_KEYS: StatusReactionEmojiKey[] = [
 
 function normalizeEmoji(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
-  return trimmed ? trimmed : undefined;
+  if (!trimmed) {
+    return undefined;
+  }
+  return trimmed.normalize("NFKD").replace(/[\uFE0E\uFE0F]/g, "");
 }
 
 function toUniqueNonEmpty(values: string[]): string[] {
@@ -184,7 +187,7 @@ export function extractTelegramAllowedEmojiReactions(
     if (typedReaction.type !== "emoji" || typeof typedReaction.emoji !== "string") {
       continue;
     }
-    const emoji = typedReaction.emoji.trim();
+    const emoji = normalizeEmoji(typedReaction.emoji);
     if (emoji) {
       allowed.add(emoji);
     }

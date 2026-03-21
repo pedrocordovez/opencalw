@@ -4,6 +4,7 @@ import {
   normalizeToolName,
   resolveToolProfilePolicy,
   TOOL_GROUPS,
+  TOOL_NAME_ALIASES,
 } from "./tool-policy-shared.js";
 import type { AnyAgentTool } from "./tools/common.js";
 export {
@@ -12,6 +13,7 @@ export {
   normalizeToolName,
   resolveToolProfilePolicy,
   TOOL_GROUPS,
+  TOOL_NAME_ALIASES,
 } from "./tool-policy-shared.js";
 export type { ToolProfileId } from "./tool-policy-shared.js";
 

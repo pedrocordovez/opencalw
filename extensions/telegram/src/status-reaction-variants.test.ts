@@ -45,7 +45,7 @@ describe("buildTelegramStatusReactionVariants", () => {
       coding: "🛠️",
     });
 
-    expect(variants.get("🛠️")).toEqual(["🛠️", "👨‍💻", "🔥", "⚡"]);
+    expect(variants.get("🛠")).toEqual(["🛠", "👨‍💻", "🔥", "⚡"]);
   });
 });
 
@@ -80,6 +80,13 @@ describe("extractTelegramAllowedEmojiReactions", () => {
       ],
     });
     expect(result ? Array.from(result).toSorted() : null).toEqual(["👍", "🔥"]);
+  });
+
+  it("normalizes variation-selector emoji forms", () => {
+    const result = extractTelegramAllowedEmojiReactions({
+      available_reactions: [{ type: "emoji", emoji: "❤️" }],
+    });
+    expect(result ? Array.from(result) : null).toEqual(["❤"]);
   });
 });
 
@@ -164,6 +171,16 @@ describe("resolveTelegramReactionVariant", () => {
     });
 
     expect(result).toBe("👍");
+  });
+
+  it("matches equivalent allowed emoji forms after normalization", () => {
+    const result = resolveTelegramReactionVariant({
+      requestedEmoji: "❤️",
+      variantsByRequestedEmoji: new Map([["❤", ["❤"]]]),
+      allowedEmojiReactions: new Set(["❤"]),
+    });
+
+    expect(result).toBe("❤");
   });
 
   it("returns undefined when no candidate is chat-allowed", () => {

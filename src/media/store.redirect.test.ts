@@ -91,7 +91,9 @@ describe("media store redirects", () => {
     expect(await fs.readFile(saved.path, "utf8")).toBe("redirected");
     const stat = await fs.stat(saved.path);
     const expectedMode = process.platform === "win32" ? 0o666 : 0o644;
-    expect(stat.mode & 0o777).toBe(expectedMode);
+    const expectedMaskedMode =
+      process.platform === "win32" ? expectedMode : expectedMode & ~process.umask();
+    expect(stat.mode & 0o777).toBe(expectedMaskedMode);
   });
 
   it("fails when redirect response omits location header", async () => {
