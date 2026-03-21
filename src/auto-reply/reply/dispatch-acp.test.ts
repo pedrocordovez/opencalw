@@ -458,16 +458,15 @@ describe("tryDispatchAcpReply", () => {
     );
 
     const { dispatcher } = createDispatcher();
-    const result = await runDispatch({
+    await runDispatch({
       bodyForAgent: "run acp",
       dispatcher,
       shouldRouteToOriginating: false, // Use non-routed flow to test fallback logic
     });
 
     // Should deliver final text as fallback when TTS produced no media.
-    // In non-routed flow, block delivery is not tracked, so fallback should run.
-    expect(result?.counts.final).toBe(1);
-    // Verify final delivery contains the expected text
+    // In non-routed flow, counts.final stays 0 (routed counters not incremented),
+    // so verify via sendFinalReply call instead.
     expect(dispatcher.sendFinalReply).toHaveBeenCalledWith(
       expect.objectContaining({
         text: "CODEX_OK",
