@@ -16,20 +16,32 @@ type RegisterContextEngineForOwnerOptions = {
 const LEGACY_SESSION_KEY_COMPAT = Symbol.for("openclaw.contextEngine.sessionKeyCompat");
 const SESSION_KEY_COMPAT_METHODS = [
   "bootstrap",
+  "maintain",
   "ingest",
   "ingestBatch",
   "afterTurn",
   "assemble",
   "compact",
 ] as const;
+const LEGACY_COMPAT_PARAMS = ["sessionKey", "prompt", "runtimeContext"] as const;
+const LEGACY_COMPAT_METHOD_KEYS = {
+  bootstrap: ["sessionKey"],
+  maintain: ["sessionKey", "runtimeContext"],
+  ingest: ["sessionKey"],
+  ingestBatch: ["sessionKey"],
+  afterTurn: ["sessionKey", "runtimeContext"],
+  assemble: ["sessionKey", "prompt", "runtimeContext"],
+  compact: ["sessionKey", "runtimeContext"],
+} as const;
 
 type SessionKeyCompatMethodName = (typeof SESSION_KEY_COMPAT_METHODS)[number];
-const LEGACY_COMPAT_FIELDS = ["sessionKey", "runtimeContext"] as const;
-type LegacyCompatFieldName = (typeof LEGACY_COMPAT_FIELDS)[number];
+type LegacyCompatKey = (typeof LEGACY_COMPAT_PARAMS)[number];
 type SessionKeyCompatParams = {
   sessionKey?: string;
+  prompt?: string;
   runtimeContext?: ContextEngineRuntimeContext;
 };
+type LegacyCompatParamMap = Partial<Record<LegacyCompatKey, unknown>>;
 
 function isSessionKeyCompatMethodName(value: PropertyKey): value is SessionKeyCompatMethodName {
   return (
@@ -37,31 +49,29 @@ function isSessionKeyCompatMethodName(value: PropertyKey): value is SessionKeyCo
   );
 }
 
-function getOwnLegacyCompatFields(params: unknown): LegacyCompatFieldName[] {
-  if (!params || typeof params !== "object") {
-    return [];
-  }
-  return LEGACY_COMPAT_FIELDS.filter((field) =>
-    Object.prototype.hasOwnProperty.call(params, field),
+function hasOwnLegacyCompatKey<K extends LegacyCompatKey>(
+  params: unknown,
+  key: K,
+): params is SessionKeyCompatParams & Required<Pick<LegacyCompatParamMap, K>> {
+  return (
+    params !== null &&
+    typeof params === "object" &&
+    Object.prototype.hasOwnProperty.call(params, key)
   );
 }
 
-function hasOwnLegacyCompatFields(params: unknown): params is SessionKeyCompatParams {
-  return getOwnLegacyCompatFields(params).length > 0;
-}
-
-function withoutLegacyCompatFields<T extends SessionKeyCompatParams>(
+function withoutLegacyCompatKeys<T extends SessionKeyCompatParams>(
   params: T,
-  fields: readonly LegacyCompatFieldName[],
+  keys: Iterable<LegacyCompatKey>,
 ): T {
   const legacyParams = { ...params };
-  for (const field of fields) {
-    delete legacyParams[field];
+  for (const key of keys) {
+    delete legacyParams[key];
   }
   return legacyParams;
 }
 
-function issueRejectsLegacyFieldStrictly(issue: unknown, field: LegacyCompatFieldName): boolean {
+function issueRejectsLegacyCompatKeyStrictly(issue: unknown, key: LegacyCompatKey): boolean {
   if (!issue || typeof issue !== "object") {
     return false;
   }
@@ -74,12 +84,12 @@ function issueRejectsLegacyFieldStrictly(issue: unknown, field: LegacyCompatFiel
   if (
     issueRecord.code === "unrecognized_keys" &&
     Array.isArray(issueRecord.keys) &&
-    issueRecord.keys.some((key) => key === field)
+    issueRecord.keys.some((issueKey) => issueKey === key)
   ) {
     return true;
   }
 
-  return isLegacyCompatFieldCompatibilityError(issueRecord.message, field);
+  return isLegacyCompatErrorForKey(issueRecord.message, key);
 }
 
 function* iterateErrorChain(error: unknown) {
@@ -95,50 +105,48 @@ function* iterateErrorChain(error: unknown) {
   }
 }
 
-function buildUnknownFieldPatterns(field: LegacyCompatFieldName): readonly RegExp[] {
+function buildUnknownFieldPatterns(key: LegacyCompatKey): readonly RegExp[] {
   return [
-    new RegExp(`\\bunrecognized key(?:\\(s\\)|s)? in object:.*['"\`]${field}['"\`]`, "i"),
-    new RegExp(`\\badditional propert(?:y|ies)\\b.*['"\`]${field}['"\`]`, "i"),
-    new RegExp(`\\bmust not have additional propert(?:y|ies)\\b.*['"\`]${field}['"\`]`, "i"),
+    new RegExp(`\\bunrecognized key(?:\\(s\\)|s)? in object:.*['"\`]${key}['"\`]`, "i"),
+    new RegExp(`\\badditional propert(?:y|ies)\\b.*['"\`]${key}['"\`]`, "i"),
+    new RegExp(`\\bmust not have additional propert(?:y|ies)\\b.*['"\`]${key}['"\`]`, "i"),
     new RegExp(
-      `\\b(?:unexpected|extraneous)\\s+(?:property|properties|field|fields|key|keys)\\b.*['"\`]${field}['"\`]`,
+      `\\b(?:unexpected|extraneous)\\s+(?:property|properties|field|fields|key|keys)\\b.*['"\`]${key}['"\`]`,
       "i",
     ),
     new RegExp(
-      `\\b(?:unknown|invalid)\\s+(?:property|properties|field|fields|key|keys)\\b.*['"\`]${field}['"\`]`,
+      `\\b(?:unknown|invalid)\\s+(?:property|properties|field|fields|key|keys)\\b.*['"\`]${key}['"\`]`,
       "i",
     ),
-    new RegExp(`['"\`]${field}['"\`].*\\b(?:was|is)\\s+not allowed\\b`, "i"),
-    new RegExp(`"code"\\s*:\\s*"unrecognized_keys"[^]*"${field}"`, "i"),
+    new RegExp(`['"\`]${key}['"\`].*\\b(?:was|is)\\s+not allowed\\b`, "i"),
+    new RegExp(`"code"\\s*:\\s*"unrecognized_keys"[^]*"${key}"`, "i"),
   ] as const;
 }
 
 const LEGACY_UNKNOWN_FIELD_PATTERNS = {
   sessionKey: buildUnknownFieldPatterns("sessionKey"),
+  prompt: buildUnknownFieldPatterns("prompt"),
   runtimeContext: buildUnknownFieldPatterns("runtimeContext"),
-} as const satisfies Record<LegacyCompatFieldName, readonly RegExp[]>;
+} as const satisfies Record<LegacyCompatKey, readonly RegExp[]>;
 
-function isLegacyCompatFieldUnknownFieldValidationMessage(
+function isLegacyCompatUnknownFieldValidationMessage(
   message: string,
-  field: LegacyCompatFieldName,
+  key: LegacyCompatKey,
 ): boolean {
-  return LEGACY_UNKNOWN_FIELD_PATTERNS[field].some((pattern) => pattern.test(message));
+  return LEGACY_UNKNOWN_FIELD_PATTERNS[key].some((pattern) => pattern.test(message));
 }
 
-function isLegacyCompatFieldCompatibilityError(
-  error: unknown,
-  field: LegacyCompatFieldName,
-): boolean {
+function isLegacyCompatErrorForKey(error: unknown, key: LegacyCompatKey): boolean {
   for (const candidate of iterateErrorChain(error)) {
     if (Array.isArray(candidate)) {
-      if (candidate.some((entry) => issueRejectsLegacyFieldStrictly(entry, field))) {
+      if (candidate.some((entry) => issueRejectsLegacyCompatKeyStrictly(entry, key))) {
         return true;
       }
       continue;
     }
 
     if (typeof candidate === "string") {
-      if (isLegacyCompatFieldUnknownFieldValidationMessage(candidate, field)) {
+      if (isLegacyCompatUnknownFieldValidationMessage(candidate, key)) {
         return true;
       }
       continue;
@@ -156,21 +164,21 @@ function isLegacyCompatFieldCompatibilityError(
 
     if (
       Array.isArray(issueContainer.issues) &&
-      issueContainer.issues.some((issue) => issueRejectsLegacyFieldStrictly(issue, field))
+      issueContainer.issues.some((issue) => issueRejectsLegacyCompatKeyStrictly(issue, key))
     ) {
       return true;
     }
 
     if (
       Array.isArray(issueContainer.errors) &&
-      issueContainer.errors.some((issue) => issueRejectsLegacyFieldStrictly(issue, field))
+      issueContainer.errors.some((issue) => issueRejectsLegacyCompatKeyStrictly(issue, key))
     ) {
       return true;
     }
 
     if (
       typeof issueContainer.message === "string" &&
-      isLegacyCompatFieldUnknownFieldValidationMessage(issueContainer.message, field)
+      isLegacyCompatUnknownFieldValidationMessage(issueContainer.message, key)
     ) {
       return true;
     }
@@ -179,36 +187,65 @@ function isLegacyCompatFieldCompatibilityError(
   return false;
 }
 
-function collectLegacyCompatRejectedFields(error: unknown): LegacyCompatFieldName[] {
-  return LEGACY_COMPAT_FIELDS.filter((field) =>
-    isLegacyCompatFieldCompatibilityError(error, field),
-  );
+function detectRejectedLegacyCompatKeys(
+  error: unknown,
+  allowedKeys: readonly LegacyCompatKey[],
+): Set<LegacyCompatKey> {
+  const rejectedKeys = new Set<LegacyCompatKey>();
+  for (const key of allowedKeys) {
+    if (isLegacyCompatErrorForKey(error, key)) {
+      rejectedKeys.add(key);
+    }
+  }
+  return rejectedKeys;
 }
 
-async function invokeWithLegacySessionKeyCompat<TResult, TParams extends SessionKeyCompatParams>(
+async function invokeWithLegacyCompat<TResult, TParams extends SessionKeyCompatParams>(
   method: (params: TParams) => Promise<TResult> | TResult,
   params: TParams,
+  allowedKeys: readonly LegacyCompatKey[],
   opts?: {
-    onLegacyModeDetected?: (fields: LegacyCompatFieldName[]) => void;
+    onLegacyModeDetected?: () => void;
+    onLegacyKeysDetected?: (keys: Set<LegacyCompatKey>) => void;
+    rejectedKeys?: ReadonlySet<LegacyCompatKey>;
   },
 ): Promise<TResult> {
-  if (!hasOwnLegacyCompatFields(params)) {
+  const activeRejectedKeys = new Set(opts?.rejectedKeys ?? []);
+  const availableKeys = allowedKeys.filter((key) => hasOwnLegacyCompatKey(params, key));
+  if (availableKeys.length === 0) {
     return await method(params);
   }
 
-  let currentParams = params;
-  while (true) {
-    try {
-      return await method(currentParams);
-    } catch (error) {
-      const presentRejectedFields = collectLegacyCompatRejectedFields(error).filter((field) =>
-        getOwnLegacyCompatFields(currentParams).includes(field),
-      );
-      if (presentRejectedFields.length === 0) {
-        throw error;
+  let currentParams =
+    activeRejectedKeys.size > 0 ? withoutLegacyCompatKeys(params, activeRejectedKeys) : params;
+
+  try {
+    return await method(currentParams);
+  } catch (error) {
+    let currentError = error;
+    while (true) {
+      const rejectedKeys = detectRejectedLegacyCompatKeys(currentError, availableKeys);
+      let learnedNewKey = false;
+      for (const key of rejectedKeys) {
+        if (!activeRejectedKeys.has(key)) {
+          activeRejectedKeys.add(key);
+          learnedNewKey = true;
+        }
       }
-      opts?.onLegacyModeDetected?.(presentRejectedFields);
-      currentParams = withoutLegacyCompatFields(currentParams, presentRejectedFields);
+
+      if (!learnedNewKey) {
+        throw currentError;
+      }
+
+      opts?.onLegacyModeDetected?.();
+      opts?.onLegacyKeysDetected?.(rejectedKeys);
+      currentParams = withoutLegacyCompatKeys(params, activeRejectedKeys);
+
+      try {
+        return await method(currentParams);
+      } catch (retryError) {
+        currentError = retryError;
+      }
     }
   }
 }
@@ -222,7 +259,7 @@ function wrapContextEngineWithSessionKeyCompat(engine: ContextEngine): ContextEn
   }
 
   let isLegacy = false;
-  const legacyFields = new Set<LegacyCompatFieldName>();
+  const rejectedKeys = new Set<LegacyCompatKey>();
   const proxy: ContextEngine = new Proxy(engine, {
     get(target, property, receiver) {
       if (property === LEGACY_SESSION_KEY_COMPAT) {
@@ -240,25 +277,23 @@ function wrapContextEngineWithSessionKeyCompat(engine: ContextEngine): ContextEn
 
       return (params: SessionKeyCompatParams) => {
         const method = value.bind(target) as (params: SessionKeyCompatParams) => unknown;
-        const compatFieldsInParams = getOwnLegacyCompatFields(params);
-        const knownLegacyFields = compatFieldsInParams.filter((field) => legacyFields.has(field));
-        const hasUntestedCompatFields = compatFieldsInParams.some(
-          (field) => !legacyFields.has(field),
-        );
-        if (isLegacy && knownLegacyFields.length > 0 && !hasUntestedCompatFields) {
-          return method(withoutLegacyCompatFields(params, knownLegacyFields));
+        const allowedKeys = LEGACY_COMPAT_METHOD_KEYS[property];
+        if (
+          isLegacy &&
+          allowedKeys.some((key) => rejectedKeys.has(key) && hasOwnLegacyCompatKey(params, key))
+        ) {
+          return method(withoutLegacyCompatKeys(params, rejectedKeys));
         }
-        const retryParams =
-          isLegacy && knownLegacyFields.length > 0
-            ? withoutLegacyCompatFields(params, knownLegacyFields)
-            : params;
-        return invokeWithLegacySessionKeyCompat(method, retryParams, {
-          onLegacyModeDetected: (detectedFields) => {
+        return invokeWithLegacyCompat(method, params, allowedKeys, {
+          onLegacyModeDetected: () => {
             isLegacy = true;
-            for (const field of detectedFields) {
-              legacyFields.add(field);
+          },
+          onLegacyKeysDetected: (keys) => {
+            for (const key of keys) {
+              rejectedKeys.add(key);
             }
           },
+          rejectedKeys,
         });
       };
     },
