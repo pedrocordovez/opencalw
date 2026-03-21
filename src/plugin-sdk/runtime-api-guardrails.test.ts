@@ -7,6 +7,15 @@ import { describe, expect, it } from "vitest";
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const RUNTIME_API_EXPORT_GUARDS: Record<string, readonly string[]> = {
+  "extensions/acpx/runtime-api.ts": [
+    'export type { AcpRuntimeErrorCode } from "openclaw/plugin-sdk/acp-runtime";',
+    'export { AcpRuntimeError, registerAcpRuntimeBackend, unregisterAcpRuntimeBackend } from "openclaw/plugin-sdk/acp-runtime";',
+    'export type { AcpRuntime, AcpRuntimeCapabilities, AcpRuntimeDoctorReport, AcpRuntimeEnsureInput, AcpRuntimeEvent, AcpRuntimeHandle, AcpRuntimeStatus, AcpRuntimeTurnInput, AcpSessionUpdateTag } from "openclaw/plugin-sdk/acp-runtime";',
+    'export type { OpenClawPluginApi, OpenClawPluginConfigSchema, OpenClawPluginService, OpenClawPluginServiceContext, PluginLogger } from "openclaw/plugin-sdk/core";',
+    'export type { WindowsSpawnProgram, WindowsSpawnProgramCandidate, WindowsSpawnResolution } from "openclaw/plugin-sdk/windows-spawn";',
+    'export { applyWindowsSpawnProgramPolicy, materializeWindowsSpawnProgram, resolveWindowsSpawnProgramCandidate } from "openclaw/plugin-sdk/windows-spawn";',
+    'export { listKnownProviderAuthEnvVarNames, omitEnvKeysCaseInsensitive } from "openclaw/plugin-sdk/provider-env-vars";',
+  ],
   "extensions/discord/runtime-api.ts": [
     'export * from "./src/audit.js";',
     'export * from "./src/actions/runtime.js";',
@@ -34,7 +43,15 @@ const RUNTIME_API_EXPORT_GUARDS: Record<string, readonly string[]> = {
     'export { probeIMessage } from "./src/probe.js";',
     'export { sendMessageIMessage } from "./src/send.js";',
   ],
+  "extensions/google/runtime-api.ts": [
+    'export { normalizeGoogleModelId, parseGeminiAuth } from "openclaw/plugin-sdk/provider-google";',
+  ],
   "extensions/googlechat/runtime-api.ts": ['export * from "../../src/plugin-sdk/googlechat.js";'],
+  "extensions/lobster/runtime-api.ts": [
+    'export { definePluginEntry } from "openclaw/plugin-sdk/core";',
+    'export type { AnyAgentTool, OpenClawPluginApi, OpenClawPluginToolContext, OpenClawPluginToolFactory } from "openclaw/plugin-sdk/core";',
+    'export { applyWindowsSpawnProgramPolicy, materializeWindowsSpawnProgram, resolveWindowsSpawnProgramCandidate } from "openclaw/plugin-sdk/windows-spawn";',
+  ],
   "extensions/matrix/runtime-api.ts": [
     'export * from "./src/auth-precedence.js";',
     'export * from "./helper-api.js";',
@@ -83,6 +100,9 @@ const RUNTIME_API_EXPORT_GUARDS: Record<string, readonly string[]> = {
     'export * from "./src/media.js";',
     'export * from "./src/send.js";',
     'export * from "./src/session.js";',
+  ],
+  "extensions/zai/runtime-api.ts": [
+    'export { detectZaiEndpoint, type ZaiDetectedEndpoint, type ZaiEndpointId } from "openclaw/plugin-sdk/provider-zai-endpoint";',
   ],
 } as const;
 

@@ -19,16 +19,18 @@ import { log } from "./logger.js";
  *    session_info, custom_message, compaction entries)
  *    Note: label and branch_summary entries referencing removed messages are
  *    also dropped to avoid dangling metadata.
- * 3. All entries from sibling branches not covered by the compaction
- * 4. The unsummarized tail: entries from `firstKeptEntryId` through (and
+ * 3. Shared branch ancestors that still anchor sibling branches
+ * 4. All entries from sibling branches not covered by the compaction
+ * 5. The unsummarized tail: entries from `firstKeptEntryId` through (and
  *    including) the compaction entry, plus all entries after it
  *
- * Only `message` entries in the current branch that precede the compaction's
- * `firstKeptEntryId` are removed — they are the entries the compaction
- * actually summarized. Entries from `firstKeptEntryId` onward are preserved
- * because `buildSessionContext()` expects them when reconstructing the
- * session. Entries whose parent was removed are re-parented to the nearest
- * kept ancestor (or become roots).
+ * Only branch-exclusive `message` entries in the current branch that precede
+ * the compaction's `firstKeptEntryId` are removed — they are the entries the
+ * compaction actually summarized and that no sibling branch still depends on.
+ * Shared ancestors and entries from `firstKeptEntryId` onward are preserved
+ * because `buildSessionContext()` expects them when reconstructing each live
+ * branch. Entries whose parent was removed are re-parented to the nearest kept
+ * ancestor (or become roots).
  */
 export async function truncateSessionAfterCompaction(params: {
   sessionFile: string;
@@ -81,20 +83,45 @@ export async function truncateSessionAfterCompaction(params: {
   const compactionEntry = branch[latestCompactionIdx] as CompactionEntry;
   const { firstKeptEntryId } = compactionEntry;
 
-  // Collect IDs of entries in the current branch that were actually summarized
-  // (everything before firstKeptEntryId). Entries from firstKeptEntryId through
-  // the compaction are the unsummarized tail and must be preserved.
-  const summarizedBranchIds = new Set<string>();
+  // Operate on the full transcript so sibling branches and tree metadata
+  // are not silently dropped.
+  const allEntries = sm.getEntries();
+
+  const childIdsByParent = new Map<string, string[]>();
+  for (const entry of allEntries) {
+    if (entry.parentId === null) {
+      continue;
+    }
+    const childIds = childIdsByParent.get(entry.parentId) ?? [];
+    childIds.push(entry.id);
+    childIdsByParent.set(entry.parentId, childIds);
+  }
+
+  // Find the earliest summarized index we can safely trim without deleting
+  // shared ancestors that still anchor sibling branches.
+  let firstRemovableBranchIdx = 0;
   for (let i = 0; i < latestCompactionIdx; i++) {
+    const branchEntry = branch[i];
+    if (firstKeptEntryId && branchEntry.id === firstKeptEntryId) {
+      break;
+    }
+    const currentChildId = branch[i + 1]?.id;
+    const childIds = childIdsByParent.get(branchEntry.id) ?? [];
+    if (childIds.some((childId) => childId !== currentChildId)) {
+      firstRemovableBranchIdx = i + 1;
+    }
+  }
+
+  // Collect IDs of branch-exclusive entries in the current branch that were
+  // actually summarized. Entries from firstKeptEntryId through the compaction
+  // are the unsummarized tail and must be preserved.
+  const summarizedBranchIds = new Set<string>();
+  for (let i = firstRemovableBranchIdx; i < latestCompactionIdx; i++) {
     if (firstKeptEntryId && branch[i].id === firstKeptEntryId) {
       break; // Everything from here to the compaction is the unsummarized tail
     }
     summarizedBranchIds.add(branch[i].id);
   }
-
-  // Operate on the full transcript so sibling branches and tree metadata
-  // are not silently dropped.
-  const allEntries = sm.getEntries();
 
   // Only remove message-type entries that the compaction actually summarized.
   // Non-message session state (custom, model_change, thinking_level_change,
