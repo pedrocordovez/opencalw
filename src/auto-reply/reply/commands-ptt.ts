@@ -38,6 +38,24 @@ function isIOSNode(node: NodeSummary): boolean {
   );
 }
 
+function isLegacyMethodError(error: unknown): boolean {
+  const msg =
+    typeof error === "object" && error !== null && "message" in error
+      ? String((error as { message: unknown }).message).toLowerCase()
+      : typeof error === "string"
+        ? error.toLowerCase()
+        : "";
+  if (!msg.includes("node.list")) {
+    return false;
+  }
+  return (
+    msg.includes("unknown method") ||
+    msg.includes("method not found") ||
+    msg.includes("not implemented") ||
+    msg.includes("unsupported")
+  );
+}
+
 async function loadNodes(cfg: OpenClawConfig): Promise<NodeSummary[]> {
   try {
     const res = await callGateway<{ nodes?: NodeSummary[] }>({
@@ -46,7 +64,10 @@ async function loadNodes(cfg: OpenClawConfig): Promise<NodeSummary[]> {
       config: cfg,
     });
     return Array.isArray(res.nodes) ? res.nodes : [];
-  } catch {
+  } catch (error) {
+    if (!isLegacyMethodError(error)) {
+      throw error;
+    }
     const res = await callGateway<{ pending?: unknown[]; paired?: NodeSummary[] }>({
       method: "node.pair.list",
       params: {},
