@@ -5,7 +5,7 @@ import {
   normalizeSpawnedRunMetadata,
   resolveIngressWorkspaceOverrideForSpawnedRun,
 } from "../../agents/spawned-context.js";
-import { resolveGlobalLane, resolveSessionLane } from "../../agents/pi-embedded-runner/lanes.js";
+import { isClearableLane, resolveGlobalLane, resolveSessionLane } from "../../agents/pi-embedded-runner/lanes.js";
 import { resolveAgentTimeoutMs } from "../../agents/timeout.js";
 import { clearCommandLane } from "../../process/command-queue.js";
 import { buildBareSessionResetPrompt } from "../../auto-reply/reply/session-reset-prompt.js";
@@ -691,9 +691,10 @@ export const agentHandlers: GatewayRequestHandlers = {
     const agentAbortController = new AbortController();
     const requestLane = typeof request.lane === "string" ? request.lane.trim() : "";
     const resolvedLane = requestLane ? resolveGlobalLane(requestLane) : "";
-    // Record the resolved lane for abort cleanup, but only if it's a custom lane
-    // (i.e. the caller explicitly named it and it wasn't remapped to a builtin).
-    const isClearableLane = Boolean(resolvedLane && resolvedLane === requestLane);
+    // Record the resolved lane for abort cleanup, but only if it's a custom lane.
+    // Built-in lanes (main, subagent, nested, cron) are shared across multiple
+    // runs, so clearing them on abort could cancel unrelated queued work.
+    const laneClearable = isClearableLane(resolvedLane);
     context.agentAbortControllers.set(runId, {
       controller: agentAbortController,
       sessionKey: resolvedSessionKey,
@@ -704,10 +705,11 @@ export const agentHandlers: GatewayRequestHandlers = {
           cfg: cfgForAgent ?? cfg,
           overrideSeconds: request.timeout,
           // Subagent-lane runs default to no timeout (matching agent-command.ts behavior).
-          ...(request.lane === "subagent" && request.timeout == null ? { overrideMs: 0 } : {}),
+          // Use the normalized lane so untrimmed values like " subagent " are handled.
+          ...(requestLane === "subagent" && request.timeout == null ? { overrideMs: 0 } : {}),
         }),
       }),
-      ...(isClearableLane ? { clearableLanes: [resolvedLane] } : {}),
+      ...(laneClearable ? { clearableLanes: [resolvedLane] } : {}),
     });
     // Store an in-flight ack so retries do not spawn a second run.
     setGatewayDedupeEntry({
