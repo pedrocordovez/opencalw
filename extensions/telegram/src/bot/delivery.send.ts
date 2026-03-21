@@ -101,7 +101,7 @@ export async function sendTelegramMediaGroup(params: {
   thread?: TelegramThreadSpec | null;
   replyToMessageId?: number;
   silent?: boolean;
-}): Promise<number> {
+}): Promise<number | undefined> {
   const requestParams = buildTelegramSendParams({
     replyToMessageId: params.replyToMessageId,
     thread: params.thread,
@@ -116,7 +116,7 @@ export async function sendTelegramMediaGroup(params: {
       params.bot.api.sendMediaGroup(params.chatId, params.media, { ...effectiveParams }),
   });
   // sendMediaGroup returns an array; first message_id is used for pinning/hooks.
-  return result[0]?.message_id ?? 0;
+  return result[0]?.message_id ?? undefined;
 }
 
 export async function sendTelegramText(

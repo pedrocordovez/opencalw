@@ -97,7 +97,8 @@ const MEDIA_GROUP_MAX = 10;
 
 type GroupableMediaKind = "image" | "video";
 
-/** Returns true when all media items are photos/videos and count is 2-10. */
+/** Returns true when the item count is in the 2-10 range and audioAsVoice is not requested.
+ *  MIME-level groupability (photos/videos only) is validated lazily during media loading. */
 function isGroupableMediaList(mediaList: string[], reply: ReplyPayload): boolean {
   if (reply.audioAsVoice) return false;
   return mediaList.length >= MEDIA_GROUP_MIN && mediaList.length <= MEDIA_GROUP_MAX;
@@ -839,6 +840,10 @@ export async function deliverReplies(params: {
             usedMediaGroup = true;
           }
         }
+        // Fallback re-loads all media from scratch (including items already
+        // fetched during the album attempt). This is an accepted trade-off to
+        // keep deliverMediaGroupReply stateless; the late-fallback path is rare
+        // since isGroupableMediaList pre-filters by count and audioAsVoice.
         if (!usedMediaGroup) {
           firstDeliveredMessageId = await deliverMediaReply({
             reply,
