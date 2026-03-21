@@ -807,6 +807,88 @@ describe("loadGatewayPlugins", () => {
     });
   });
 
+  test("sanitized idempotency key is not overwritten by raw caller value", async () => {
+    const serverPlugins = await importServerPluginsModule();
+    const runtime = await createSubagentRuntime(serverPlugins);
+    serverPlugins.setFallbackGatewayContext(createTestContext("idempotency-sanitized"));
+
+    // Whitespace-padded key should be trimmed by resolvePluginSubagentIdempotencyKey
+    await runtime.run({
+      sessionKey: "s-trim",
+      message: "check trimming",
+      idempotencyKey: "  trimmed-key  ",
+    });
+    expect(getLastDispatchedRequest()?.params?.idempotencyKey).toBe("trimmed-key");
+
+    await runtime.enqueue({
+      sessionKey: "s-trim-enqueue",
+      message: "check trimming enqueue",
+      idempotencyKey: "  trimmed-enqueue-key  ",
+    });
+    expect(getLastDispatchedRequest()?.params?.idempotencyKey).toBe("trimmed-enqueue-key");
+  });
+
+  test("enqueue forwards clientTools, disableTools, and streamParams", async () => {
+    const serverPlugins = await importServerPluginsModule();
+    const runtime = await createSubagentRuntime(serverPlugins);
+    serverPlugins.setFallbackGatewayContext(createTestContext("enqueue-tool-control"));
+
+    await runtime.enqueue({
+      sessionKey: "s-enqueue-tools",
+      message: "extract memories",
+      disableTools: true,
+      clientTools: [
+        {
+          type: "function",
+          function: {
+            name: "emit_structured_result",
+            description: "Return a structured result payload.",
+            parameters: {
+              type: "object",
+              properties: {
+                entries: {
+                  type: "array",
+                },
+              },
+            },
+          },
+        },
+      ],
+      streamParams: {
+        toolChoice: {
+          type: "function",
+          function: {
+            name: "emit_structured_result",
+          },
+        },
+      },
+    });
+
+    const dispatched = getLastDispatchedRequest();
+    expect(dispatched?.method).toBe("agent.enqueue");
+    expect(dispatched?.params).toMatchObject({
+      sessionKey: "s-enqueue-tools",
+      message: "extract memories",
+      disableTools: true,
+      clientTools: [
+        {
+          type: "function",
+          function: expect.objectContaining({
+            name: "emit_structured_result",
+          }),
+        },
+      ],
+      streamParams: {
+        toolChoice: {
+          type: "function",
+          function: {
+            name: "emit_structured_result",
+          },
+        },
+      },
+    });
+  });
+
   test("returns pending tool calls from gateway agent.wait", async () => {
     const serverPlugins = await importServerPluginsModule();
     const runtime = await createSubagentRuntime(serverPlugins);

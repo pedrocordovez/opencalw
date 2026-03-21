@@ -372,7 +372,6 @@ function createGatewaySubagentRuntime(): PluginRuntime["subagent"] {
           ...(params.clientTools && { clientTools: params.clientTools }),
           ...(params.disableTools === true && { disableTools: true }),
           ...(params.streamParams && { streamParams: params.streamParams }),
-          ...(params.idempotencyKey && { idempotencyKey: params.idempotencyKey }),
         },
         {
           allowSyntheticModelOverride,
@@ -418,6 +417,9 @@ function createGatewaySubagentRuntime(): PluginRuntime["subagent"] {
           ...(allowOverride && params.model && { model: params.model }),
           ...(params.extraSystemPrompt && { extraSystemPrompt: params.extraSystemPrompt }),
           ...(params.lane && { lane: params.lane }),
+          ...(params.clientTools && { clientTools: params.clientTools }),
+          ...(params.disableTools === true && { disableTools: true }),
+          ...(params.streamParams && { streamParams: params.streamParams }),
         },
         {
           allowSyntheticModelOverride,
