@@ -245,6 +245,8 @@ importers:
 
   extensions/anthropic: {}
 
+  extensions/microsoft-foundry: {}
+
   extensions/bluebubbles:
     dependencies:
       zod:
