@@ -13,6 +13,9 @@ const mocks = vi.hoisted(() => ({
     channel: "stable",
     source: "config",
   })),
+  hasPotentialConfiguredChannels: vi.fn(() => false),
+  resolveConfigPath: vi.fn(() => "/tmp/openclaw.json"),
+  existsSync: vi.fn(() => true),
 }));
 
 vi.mock("./status.scan.fast-json.js", () => ({
@@ -35,6 +38,23 @@ vi.mock("./status.daemon.js", () => ({
   getDaemonStatusSummary: mocks.getDaemonStatusSummary,
   getNodeDaemonStatusSummary: mocks.getNodeDaemonStatusSummary,
 }));
+
+vi.mock("../channels/config-presence.js", () => ({
+  hasPotentialConfiguredChannels: mocks.hasPotentialConfiguredChannels,
+}));
+
+vi.mock("../config/paths.js", () => ({
+  resolveConfigPath: mocks.resolveConfigPath,
+}));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    default: "default" in actual ? actual.default : actual,
+    existsSync: mocks.existsSync,
+  };
+});
 
 vi.mock("../infra/update-channels.js", () => ({
   normalizeUpdateChannel: mocks.normalizeUpdateChannel,
@@ -88,6 +108,9 @@ describe("statusJsonCommand", () => {
     mocks.getNodeDaemonStatusSummary.mockResolvedValue({ installed: false });
     mocks.loadProviderUsageSummary.mockResolvedValue({ providers: [] });
     mocks.callGateway.mockResolvedValue({});
+    mocks.hasPotentialConfiguredChannels.mockReturnValue(false);
+    mocks.resolveConfigPath.mockReturnValue("/tmp/openclaw.json");
+    mocks.existsSync.mockReturnValue(true);
   });
 
   it("keeps plain status --json off the security audit fast path", async () => {
@@ -114,5 +137,30 @@ describe("statusJsonCommand", () => {
     });
     expect(logs).toHaveLength(1);
     expect(JSON.parse(logs[0] ?? "{}")).toHaveProperty("securityAudit.summary.critical", 1);
+  });
+
+  it("keeps plain empty-config status --json off the daemon status fast path", async () => {
+    mocks.existsSync.mockReturnValue(false);
+    const { runtime, logs } = createRuntimeCapture();
+
+    await statusJsonCommand({}, runtime);
+
+    expect(mocks.getDaemonStatusSummary).not.toHaveBeenCalled();
+    expect(mocks.getNodeDaemonStatusSummary).not.toHaveBeenCalled();
+    expect(logs).toHaveLength(1);
+    expect(JSON.parse(logs[0] ?? "{}")).toEqual(
+      expect.objectContaining({
+        gatewayService: expect.objectContaining({
+          label: "Daemon",
+          installed: null,
+          loadedText: "unknown",
+        }),
+        nodeService: expect.objectContaining({
+          label: "Node",
+          installed: null,
+          loadedText: "unknown",
+        }),
+      }),
+    );
   });
 });

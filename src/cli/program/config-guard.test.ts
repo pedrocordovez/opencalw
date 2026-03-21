@@ -9,9 +9,14 @@ vi.mock("../../commands/doctor-config-preflight.js", () => ({
   runDoctorConfigPreflight: loadAndMaybeMigrateDoctorConfigMock,
 }));
 
-vi.mock("node:fs", () => ({
-  existsSync: existsSyncMock,
-}));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    default: "default" in actual ? actual.default : actual,
+    existsSync: existsSyncMock,
+  };
+});
 
 vi.mock("../../config/io.js", () => ({
   readConfigFileSnapshot: readConfigFileSnapshotMock,
