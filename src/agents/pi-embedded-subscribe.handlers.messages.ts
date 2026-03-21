@@ -18,6 +18,7 @@ import {
   formatReasoningMessage,
   promoteThinkingTagsToBlocks,
 } from "./pi-embedded-utils.js";
+import { extractToolCallsFromAssistant } from "./tool-call-id.js";
 
 const stripTrailingDirective = (text: string): string => {
   const openIndex = text.lastIndexOf("[[");
@@ -321,7 +322,13 @@ export function handleMessageEnd(
     }
   }
 
-  if (!ctx.state.emittedAssistantUpdate && (cleanedText || hasMedia)) {
+  // Tool-call-only responses from OpenAI-compatible providers (e.g. vLLM) may have
+  // no text or media content. Without this check, handleMessageEnd silently skips
+  // emitting the assistant update, which prevents downstream tool execution from
+  // being signalled. See: https://github.com/openclaw/openclaw/issues/13603
+  const hasToolCalls = extractToolCallsFromAssistant(assistantMessage).length > 0;
+
+  if (!ctx.state.emittedAssistantUpdate && (cleanedText || hasMedia || hasToolCalls)) {
     const data = buildAssistantStreamData({
       text: cleanedText,
       delta: cleanedText,
