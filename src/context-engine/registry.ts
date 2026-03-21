@@ -278,10 +278,10 @@ function wrapContextEngineWithSessionKeyCompat(engine: ContextEngine): ContextEn
       return (params: SessionKeyCompatParams) => {
         const method = value.bind(target) as (params: SessionKeyCompatParams) => unknown;
         const allowedKeys = LEGACY_COMPAT_METHOD_KEYS[property];
-        if (
-          isLegacy &&
-          allowedKeys.some((key) => rejectedKeys.has(key) && hasOwnLegacyCompatKey(params, key))
-        ) {
+        const presentCompatKeys = allowedKeys.filter((key) => hasOwnLegacyCompatKey(params, key));
+        const hasKnownRejectedKey = presentCompatKeys.some((key) => rejectedKeys.has(key));
+        const hasUntestedCompatKey = presentCompatKeys.some((key) => !rejectedKeys.has(key));
+        if (isLegacy && hasKnownRejectedKey && !hasUntestedCompatKey) {
           return method(withoutLegacyCompatKeys(params, rejectedKeys));
         }
         return invokeWithLegacyCompat(method, params, allowedKeys, {
