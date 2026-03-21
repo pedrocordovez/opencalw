@@ -435,4 +435,43 @@ describe("tryDispatchAcpReply", () => {
       }),
     );
   });
+
+  it("delivers accumulated block text as fallback when TTS synthesis returns no media", async () => {
+    setReadyAcpResolution();
+    // Configure TTS mode as "final" but TTS synthesis returns no mediaUrl
+    ttsMocks.resolveTtsConfig.mockReturnValue({ mode: "final" });
+    // Mock TTS to return no mediaUrl only for final-synthesis calls
+    // Block delivery should still get normal TTS processing
+    ttsMocks.maybeApplyTtsToPayload.mockImplementation((params) => {
+      const kind = (params as { kind?: string }).kind;
+      if (kind === "final") {
+        return Promise.resolve({} as any); // No media for final synthesis
+      }
+      return Promise.resolve({ text: "audio", mediaUrl: "mock-url" } as any);
+    });
+
+    managerMocks.runTurn.mockImplementation(
+      async ({ onEvent }: { onEvent: (event: unknown) => Promise<void> }) => {
+        await onEvent({ type: "text_delta", text: "CODEX_OK", tag: "agent_message_chunk" });
+        await onEvent({ type: "done" });
+      },
+    );
+
+    const { dispatcher } = createDispatcher();
+    const result = await runDispatch({
+      bodyForAgent: "run acp",
+      dispatcher,
+      shouldRouteToOriginating: false, // Use non-routed flow to test fallback logic
+    });
+
+    // Should deliver final text as fallback when TTS produced no media.
+    // In non-routed flow, block delivery is not tracked, so fallback should run.
+    expect(result?.counts.final).toBe(1);
+    // Verify final delivery contains the expected text
+    expect(dispatcher.sendFinalReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: "CODEX_OK",
+      }),
+    );
+  });
 });
