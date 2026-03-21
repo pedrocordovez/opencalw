@@ -11,6 +11,7 @@ import { isSilentReplyText, SILENT_REPLY_TOKEN } from "../../auto-reply/tokens.j
 import type { ReplyPayload } from "../../auto-reply/types.js";
 import { resolveSessionFilePath } from "../../config/sessions.js";
 import { jsonUtf8Bytes } from "../../infra/json-utf8-bytes.js";
+import { saveMediaBuffer } from "../../media/store.js";
 import { createChannelReplyPipeline } from "../../plugin-sdk/channel-reply-pipeline.js";
 import { normalizeInputProvenance, type InputProvenance } from "../../sessions/input-provenance.js";
 import { resolveSendPolicy } from "../../sessions/send-policy.js";
@@ -1243,6 +1244,30 @@ export const chatHandlers: GatewayRequestHandlers = {
         runId: clientRunId,
       });
       return;
+    }
+
+    // Persist inbound images to disk for all chat.send callers (parity with WhatsApp/Telegram
+    // handlers). This covers webchat, native app (iOS/Android/macOS), and control UI clients.
+    // Runs after sendPolicy/stop/dedupe checks so only accepted requests write files.
+    // Gated to non-ACP callers: ACP/IDE screenshots are transient and handled upstream.
+    // Fire-and-forget: deferred to avoid blocking the "started" ack with synchronous
+    // base64 decoding of potentially large attachments.
+    // NOTE: saved file paths are intentionally not captured here — wiring persisted paths
+    // into the session transcript (for compaction survival) is a follow-up task.
+    if (parsedImages.length > 0 && !isAcpBridgeClient(client)) {
+      const imagesToPersist = parsedImages.map((img) => ({
+        data: img.data,
+        mimeType: img.mimeType,
+      }));
+      setImmediate(() => {
+        for (const img of imagesToPersist) {
+          saveMediaBuffer(Buffer.from(img.data, "base64"), img.mimeType, "inbound").catch((err) => {
+            context.logGateway.warn(
+              `chat.send: failed to persist inbound image (${img.mimeType}): ${formatForLog(err)}`,
+            );
+          });
+        }
+      });
     }
 
     try {
