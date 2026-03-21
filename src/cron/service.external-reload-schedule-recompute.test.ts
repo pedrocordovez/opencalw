@@ -357,6 +357,7 @@ describe("forceReload repairs externally changed schedules", () => {
           expr: "* * * * *",
           updatedAtMs: Date.parse("2026-03-19T12:01:00.000Z"),
           nextRunAtMs: Date.parse("2026-03-20T00:30:00.000Z"),
+          runningAtMs: runningAtMs - 60_000,
         }),
       ],
     });

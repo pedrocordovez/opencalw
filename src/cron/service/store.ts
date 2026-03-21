@@ -66,7 +66,11 @@ function repairNextRunsAfterExternalReload(params: {
     if (!previous) {
       continue;
     }
-    if (typeof previous.state.runningAtMs === "number" && job.state.runningAtMs === undefined) {
+    if (
+      typeof previous.state.runningAtMs === "number" &&
+      (typeof job.state.runningAtMs !== "number" ||
+        job.state.runningAtMs !== previous.state.runningAtMs)
+    ) {
       job.state.runningAtMs = previous.state.runningAtMs;
       changed = true;
     }
