@@ -113,7 +113,11 @@ function getFileExtensionsPattern(): string | null {
   if (fileExtensionsPattern !== undefined) {
     return fileExtensionsPattern;
   }
-  if (!FILE_REF_EXTENSIONS_WITH_TLD || !(Symbol.iterator in FILE_REF_EXTENSIONS_WITH_TLD)) {
+  if (
+    !FILE_REF_EXTENSIONS_WITH_TLD ||
+    typeof (FILE_REF_EXTENSIONS_WITH_TLD as { [Symbol.iterator]?: unknown })[Symbol.iterator] !==
+      "function"
+  ) {
     fileExtensionsPattern = null;
     return fileExtensionsPattern;
   }
