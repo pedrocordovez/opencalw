@@ -788,7 +788,13 @@ export function readLatestSessionUsageFromTranscript(
     return extractLatestUsageFromTranscriptChunk(chunk);
   });
 
-  setCachedSessionUsage(filePath, stat, result);
+  // Only cache when the file was successfully read. withOpenTranscriptFd
+  // returns null on transient I/O errors (e.g. permission issues) and we
+  // must not cache those — the file's mtime/size won't change on recovery,
+  // so a cached null would stick until the next append.
+  if (result !== null) {
+    setCachedSessionUsage(filePath, stat, result);
+  }
   return result;
 }
 
