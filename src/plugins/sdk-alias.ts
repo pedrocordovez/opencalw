@@ -145,27 +145,36 @@ export function listPluginSdkAliasCandidates(params: {
   cwd?: string;
   moduleUrl?: string;
 }) {
+  const srcRelativeCandidates = params.srcFile.endsWith(".ts")
+    ? [params.srcFile.replace(/\.ts$/u, ".cjs"), params.srcFile]
+    : [params.srcFile];
   const orderedKinds = resolvePluginSdkAliasCandidateOrder({
     modulePath: params.modulePath,
     isProduction: process.env.NODE_ENV === "production",
   });
   const packageRoot = resolveLoaderPluginSdkPackageRoot(params);
   if (packageRoot) {
-    const candidateMap = {
-      src: path.join(packageRoot, "src", "plugin-sdk", params.srcFile),
-      dist: path.join(packageRoot, "dist", "plugin-sdk", params.distFile),
-    } as const;
-    return orderedKinds.map((kind) => candidateMap[kind]);
+    return orderedKinds.flatMap((kind) =>
+      kind === "src"
+        ? srcRelativeCandidates.map((candidate) =>
+            path.join(packageRoot, "src", "plugin-sdk", candidate),
+          )
+        : [path.join(packageRoot, "dist", "plugin-sdk", params.distFile)],
+    );
   }
   let cursor = path.dirname(params.modulePath);
   const candidates: string[] = [];
   for (let i = 0; i < 6; i += 1) {
-    const candidateMap = {
-      src: path.join(cursor, "src", "plugin-sdk", params.srcFile),
-      dist: path.join(cursor, "dist", "plugin-sdk", params.distFile),
-    } as const;
     for (const kind of orderedKinds) {
-      candidates.push(candidateMap[kind]);
+      if (kind === "src") {
+        candidates.push(
+          ...srcRelativeCandidates.map((candidate) =>
+            path.join(cursor, "src", "plugin-sdk", candidate),
+          ),
+        );
+        continue;
+      }
+      candidates.push(path.join(cursor, "dist", "plugin-sdk", params.distFile));
     }
     const parent = path.dirname(cursor);
     if (parent === cursor) {
