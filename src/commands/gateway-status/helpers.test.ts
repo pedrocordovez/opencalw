@@ -276,40 +276,76 @@ describe("probe reachability classification", () => {
 });
 
 describe("resolveProbeBudgetMs", () => {
-  it("gives loopback probes enough time for detail RPCs", () => {
+  it("lets active local loopback probes use the full caller budget", () => {
     expect(
-      resolveProbeBudgetMs(10_000, {
+      resolveProbeBudgetMs(15_000, {
         kind: "localLoopback",
+        active: true,
         url: "ws://127.0.0.1:18789",
       }),
-    ).toBe(3000);
+    ).toBe(15_000);
     expect(
-      resolveProbeBudgetMs(1200, {
+      resolveProbeBudgetMs(3_000, {
         kind: "localLoopback",
+        active: true,
         url: "ws://127.0.0.1:18789",
       }),
-    ).toBe(1200);
+    ).toBe(3_000);
+  });
+
+  it("keeps inactive local loopback probes on the short cap", () => {
     expect(
-      resolveProbeBudgetMs(10_000, {
-        kind: "explicit",
+      resolveProbeBudgetMs(15_000, {
+        kind: "localLoopback",
+        active: false,
         url: "ws://127.0.0.1:18789",
       }),
-    ).toBe(3000);
+    ).toBe(800);
     expect(
-      resolveProbeBudgetMs(10_000, {
+      resolveProbeBudgetMs(500, {
+        kind: "localLoopback",
+        active: false,
+        url: "ws://127.0.0.1:18789",
+      }),
+    ).toBe(500);
+  });
+
+  it("lets explicit loopback URLs use the full caller budget", () => {
+    expect(
+      resolveProbeBudgetMs(15_000, {
         kind: "explicit",
+        active: true,
+        url: "ws://127.0.0.1:18789",
+      }),
+    ).toBe(15_000);
+    expect(
+      resolveProbeBudgetMs(2_500, {
+        kind: "explicit",
+        active: true,
         url: "wss://localhost:18789/ws",
       }),
-    ).toBe(3000);
+    ).toBe(2_500);
+  });
+
+  it("keeps non-local probe caps unchanged", () => {
     expect(
-      resolveProbeBudgetMs(10_000, {
-        kind: "explicit",
+      resolveProbeBudgetMs(15_000, {
+        kind: "configRemote",
+        active: true,
         url: "wss://gateway.example/ws",
       }),
     ).toBe(1500);
     expect(
-      resolveProbeBudgetMs(10_000, {
+      resolveProbeBudgetMs(15_000, {
+        kind: "explicit",
+        active: true,
+        url: "wss://gateway.example/ws",
+      }),
+    ).toBe(1500);
+    expect(
+      resolveProbeBudgetMs(15_000, {
         kind: "sshTunnel",
+        active: true,
         url: "wss://gateway.example/ws",
       }),
     ).toBe(2000);

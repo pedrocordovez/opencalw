@@ -130,18 +130,21 @@ function isLoopbackProbeTarget(target: Pick<GatewayStatusTarget, "kind" | "url">
 
 export function resolveProbeBudgetMs(
   overallMs: number,
-  target: Pick<GatewayStatusTarget, "kind" | "url">,
+  target: Pick<GatewayStatusTarget, "kind" | "active" | "url">,
 ): number {
-  if (isLoopbackProbeTarget(target)) {
-    // Full localhost detail probes can take longer than the old short budgets,
-    // especially when they exercise status + heartbeat + presence RPCs.
-    // Treat explicit loopback URLs the same way as discovered local loopback.
-    return Math.min(3000, overallMs);
-  }
   if (target.kind === "sshTunnel") {
     return Math.min(2000, overallMs);
   }
-  return Math.min(1500, overallMs);
+  if (!isLoopbackProbeTarget(target)) {
+    return Math.min(1500, overallMs);
+  }
+  if (target.kind === "localLoopback" && !target.active) {
+    return Math.min(800, overallMs);
+  }
+  // Active/discovered loopback probes and explicit loopback URLs should honor
+  // the caller budget because healthy local detail RPCs can legitimately take
+  // longer than the legacy short caps.
+  return overallMs;
 }
 
 export function sanitizeSshTarget(value: unknown): string | null {
