@@ -30,6 +30,12 @@ describe("fetchRemoteMedia telegram network policy", () => {
 
   beforeEach(async () => {
     vi.resetModules();
+    vi.stubEnv("HTTP_PROXY", "");
+    vi.stubEnv("HTTPS_PROXY", "");
+    vi.stubEnv("http_proxy", "");
+    vi.stubEnv("https_proxy", "");
+    vi.stubEnv("NO_PROXY", "");
+    vi.stubEnv("no_proxy", "");
     ({ resolveTelegramTransport, shouldRetryTelegramTransportFallback } =
       await import("../../extensions/telegram/src/fetch.js"));
     ({ fetchRemoteMedia } = await import("./fetch.js"));
@@ -143,6 +149,15 @@ describe("fetchRemoteMedia telegram network policy", () => {
     expect(undiciMocks.proxyAgentCtor).toHaveBeenCalled();
   });
 
+  it("classifies Telegram transport network failures as retryable", () => {
+    expect(
+      shouldRetryTelegramTransportFallback(createTelegramFetchFailedError("EHOSTUNREACH")),
+    ).toBe(true);
+    expect(shouldRetryTelegramTransportFallback(createTelegramFetchFailedError("ETIMEDOUT"))).toBe(
+      true,
+    );
+  });
+
   it("retries Telegram file downloads with IPv4 fallback when the first fetch fails", async () => {
     const lookupFn = vi.fn(async () => [
       { address: "149.154.167.220", family: 4 },
@@ -168,7 +183,7 @@ describe("fetchRemoteMedia telegram network policy", () => {
       url: "https://api.telegram.org/file/bottok/photos/2.jpg",
       fetchImpl: telegramTransport.sourceFetch,
       dispatcherAttempts: telegramTransport.dispatcherAttempts,
-      shouldRetryFetchError: shouldRetryTelegramTransportFallback,
+      shouldRetryFetchError: () => true,
       lookupFn,
       maxBytes: 1024,
       ssrfPolicy: {
@@ -239,7 +254,7 @@ describe("fetchRemoteMedia telegram network policy", () => {
       url: "https://api.telegram.org/file/bottok/photos/3.jpg",
       fetchImpl: telegramTransport.sourceFetch,
       dispatcherAttempts: telegramTransport.dispatcherAttempts,
-      shouldRetryFetchError: shouldRetryTelegramTransportFallback,
+      shouldRetryFetchError: () => true,
       lookupFn,
       maxBytes: 1024,
       ssrfPolicy: {
@@ -303,7 +318,7 @@ describe("fetchRemoteMedia telegram network policy", () => {
         url: "https://api.telegram.org/file/bottok/photos/4.jpg",
         fetchImpl: telegramTransport.sourceFetch,
         dispatcherAttempts: telegramTransport.dispatcherAttempts,
-        shouldRetryFetchError: shouldRetryTelegramTransportFallback,
+        shouldRetryFetchError: () => true,
         lookupFn,
         maxBytes: 1024,
         ssrfPolicy: {
