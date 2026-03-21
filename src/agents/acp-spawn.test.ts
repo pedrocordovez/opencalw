@@ -390,6 +390,7 @@ describe("spawnAcpDirect", () => {
         matrix: {
           threadBindings: {
             enabled: true,
+            spawnAcpSessions: true,
           },
         },
       },
@@ -962,6 +963,26 @@ describe("spawnAcpDirect", () => {
         agentAccountId: "default",
         agentTo: "channel:parent-channel",
         agentThreadId: "requester-thread",
+      },
+    );
+
+    expect(result.status).toBe("accepted");
+    expect(result.mode).toBe("run");
+    expect(result.streamLogPath).toBeUndefined();
+    expect(hoisted.startAcpSpawnParentStreamRelayMock).not.toHaveBeenCalled();
+  });
+
+  it("does not implicitly stream when thread context is recovered from the requester session key", async () => {
+    const result = await spawnAcpDirect(
+      {
+        task: "Investigate flaky tests",
+        agentId: "codex",
+      },
+      {
+        agentSessionKey: "agent:main:feishu:group:oc_chat_123:topic:om_x100abc123:sender:ou_user_1",
+        agentChannel: "feishu",
+        agentAccountId: "default",
+        agentTo: "chat:oc_chat_123",
       },
     );
 

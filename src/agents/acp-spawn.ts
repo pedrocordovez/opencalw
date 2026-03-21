@@ -26,6 +26,7 @@ import { parseDurationMs } from "../cli/parse-duration.js";
 import { loadConfig } from "../config/config.js";
 import type { OpenClawConfig } from "../config/config.js";
 import { loadSessionStore, resolveStorePath, type SessionEntry } from "../config/sessions.js";
+import { resolveSessionThreadIdForRouting } from "../config/sessions/delivery-info.js";
 import { resolveSessionTranscriptFile } from "../config/sessions/transcript.js";
 import { callGateway } from "../gateway/call.js";
 import { areHeartbeatsEnabled } from "../infra/heartbeat-wake.js";
@@ -100,6 +101,13 @@ export const ACP_SPAWN_ACCEPTED_NOTE =
   "initial ACP task queued in isolated session; follow-ups continue in the bound thread.";
 export const ACP_SPAWN_SESSION_ACCEPTED_NOTE =
   "thread-bound ACP session stays active after this task; continue in-thread for follow-ups.";
+
+function resolveRequesterSessionThreadId(
+  sessionKey: string | undefined,
+  explicitThreadId: string | number | undefined,
+): string | number | undefined {
+  return explicitThreadId ?? resolveSessionThreadIdForRouting(sessionKey);
+}
 
 export function resolveAcpSpawnRuntimePolicyError(params: {
   cfg: OpenClawConfig;
@@ -456,6 +464,10 @@ export async function spawnAcpDirect(
 
   const bindingService = getSessionBindingService();
   const requesterParsedSession = parseAgentSessionKey(parentSessionKey);
+  const requesterSessionThreadId = resolveRequesterSessionThreadId(
+    ctx.agentSessionKey,
+    ctx.agentThreadId,
+  );
   const requesterIsSubagentSession =
     Boolean(requesterParsedSession) && isSubagentSessionKey(parentSessionKey);
   const requesterHasActiveSubagentBinding =
@@ -465,9 +477,9 @@ export async function spawnAcpDirect(
           .some((record) => record.targetKind === "subagent" && record.status !== "ended")
       : false;
   const requesterHasThreadContext =
-    typeof ctx.agentThreadId === "string"
-      ? ctx.agentThreadId.trim().length > 0
-      : ctx.agentThreadId != null;
+    typeof requesterSessionThreadId === "string"
+      ? requesterSessionThreadId.trim().length > 0
+      : requesterSessionThreadId != null;
   const requesterHeartbeatEnabled = isHeartbeatEnabledForSessionAgent({
     cfg,
     sessionKey: parentSessionKey,
@@ -529,7 +541,7 @@ export async function spawnAcpDirect(
       channel: ctx.agentChannel,
       accountId: ctx.agentAccountId,
       to: ctx.agentTo,
-      threadId: ctx.agentThreadId,
+      threadId: requesterSessionThreadId,
     });
     if (!prepared.ok) {
       return {
@@ -662,7 +674,7 @@ export async function spawnAcpDirect(
     channel: ctx.agentChannel,
     accountId: ctx.agentAccountId,
     to: ctx.agentTo,
-    threadId: ctx.agentThreadId,
+    threadId: requesterSessionThreadId,
   });
   // For thread-bound ACP spawns, force bootstrap delivery to the new child thread.
   const boundThreadIdRaw = binding?.conversation.conversationId;
