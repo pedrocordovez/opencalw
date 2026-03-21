@@ -695,6 +695,14 @@ export const agentHandlers: GatewayRequestHandlers = {
     // Built-in lanes (main, subagent, nested, cron) are shared across multiple
     // runs, so clearing them on abort could cancel unrelated queued work.
     const laneClearable = isClearableLane(resolvedLane);
+    // Do not overwrite an existing in-flight controller for the same runId.
+    // Dedupe TTL (5 min) can expire before agent timeout (600s), so a retried
+    // request may reuse the same runId while the original run is still active.
+    const existingController = context.agentAbortControllers.get(runId);
+    if (existingController && !existingController.controller.signal.aborted) {
+      params.respond(true, accepted);
+      return;
+    }
     context.agentAbortControllers.set(runId, {
       controller: agentAbortController,
       sessionKey: resolvedSessionKey,
