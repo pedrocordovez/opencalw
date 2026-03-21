@@ -146,7 +146,8 @@ function applyConfiguredProviderOverrides(params: {
           }
         : undefined,
     compat: configuredModel?.compat ?? discoveredModel.compat,
-  };
+    ...(configuredModel?.options != null ? { options: configuredModel.options } : {}),
+  } as Model<Api>;
 }
 
 export function buildInlineProviderModels(
@@ -301,6 +302,7 @@ export function resolveModelWithRegistry(params: {
           DEFAULT_CONTEXT_TOKENS,
         headers:
           providerHeaders || modelHeaders ? { ...providerHeaders, ...modelHeaders } : undefined,
+        ...(configuredModel?.options != null ? { options: configuredModel.options } : {}),
       } as Model<Api>,
     });
   }
