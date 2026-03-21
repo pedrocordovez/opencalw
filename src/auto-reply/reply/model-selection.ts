@@ -337,9 +337,13 @@ export async function createModelSelectionState(params: {
         if (updated) {
           sessionStore[sessionKey] = sessionEntry;
           if (storePath) {
-            await updateSessionStore(storePath, (store) => {
-              store[sessionKey] = sessionEntry;
-            });
+            await updateSessionStore(
+              storePath,
+              (store) => {
+                store[sessionKey] = sessionEntry;
+              },
+              { baseStore: sessionStore },
+            );
           }
         }
         resetModelOverride = updated;
