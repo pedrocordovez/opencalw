@@ -43,6 +43,7 @@ export type GatewaySessionRow = {
   outputTokens?: number;
   totalTokens?: number;
   totalTokensFresh?: boolean;
+  totalTokensEstimate?: number;
   estimatedCostUsd?: number;
   status?: SessionRunStatus;
   startedAt?: number;
