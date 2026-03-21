@@ -4,6 +4,24 @@ Docs: https://docs.openclaw.ai
 
 ## Unreleased
 
+### Added
+- **Type-aware payload sanitization** - Prevents `sanitizeSurrogates()` from corrupting signed Anthropic thinking blocks (#27825)
+  - New `sanitizePayload()` utility with intelligent thinking block detection
+  - Configurable preservation of signed thinking blocks (default: enabled)
+  - Modern UTF-16 surrogate handling with `String.prototype.toWellFormed()` support
+  - Comprehensive test coverage for edge cases and nested structures
+  - Feature flags and gradual rollout support
+  - Observability metrics for monitoring sanitization activity
+
+### Fixed
+- **Issue #27825** - Signed Anthropic thinking blocks are no longer corrupted during session history replay
+- **Surrogate character handling** - Lone UTF-16 surrogates are now properly sanitized without affecting valid content
+
+### Security
+- **Development log exposure** - Local development logs are no longer committed to repository
+- **Buffer overflow protection** - Enhanced surrogate handling prevents potential security issues
+
+
 ### Changes
 
 - Models/Anthropic Vertex: add core `anthropic-vertex` provider support for Claude via Google Vertex AI, including GCP auth/discovery and main run-path routing. (#43356) Thanks @sallyom and @yossiovadia.
