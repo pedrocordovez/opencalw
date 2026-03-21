@@ -1,6 +1,10 @@
 import type { StreamFn } from "@mariozechner/pi-agent-core";
 import type { SimpleStreamOptions } from "@mariozechner/pi-ai";
 import { streamSimple } from "@mariozechner/pi-ai";
+import {
+  resolveBedrockBearerToken,
+  shouldInjectBedrockBearerWrapper,
+} from "../../agents/model-auth.js";
 import type { ThinkLevel } from "../../auto-reply/thinking.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import {
@@ -11,6 +15,7 @@ import {
   createAnthropicBetaHeadersWrapper,
   createAnthropicFastModeWrapper,
   createAnthropicToolPayloadCompatibilityWrapper,
+  createBedrockBearerTokenWrapper,
   resolveAnthropicFastMode,
   resolveAnthropicBetas,
   resolveCacheRetention,
@@ -267,6 +272,12 @@ export function applyExtraParamsToAgent(
       thinkingLevel,
     });
     agent.streamFn = createMoonshotThinkingWrapper(agent.streamFn, thinkingType);
+  }
+
+  if (shouldInjectBedrockBearerWrapper(provider, cfg)) {
+    const bearerToken = resolveBedrockBearerToken();
+    log.debug(`applying Bedrock bearer token auth header for ${provider}/${modelId}`);
+    agent.streamFn = createBedrockBearerTokenWrapper(agent.streamFn, bearerToken!);
   }
 
   const anthropicFastMode = resolveAnthropicFastMode(effectiveExtraParams);
