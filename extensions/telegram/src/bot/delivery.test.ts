@@ -959,7 +959,9 @@ describe("deliverReplies", () => {
     it("sends 2 photos as a media group via sendMediaGroup", async () => {
       const { runtime, sendMediaGroup, sendPhoto, bot } = createMediaGroupHarness();
 
-      // Remote URLs with recognizable extensions use URL passthrough (no download).
+      mockMediaLoad("a.jpg", "image/jpeg", "img1");
+      mockMediaLoad("b.jpg", "image/jpeg", "img2");
+
       await deliverWith({
         replies: [{ mediaUrls: ["https://example.com/a.jpg", "https://example.com/b.jpg"] }],
         runtime,
@@ -968,16 +970,17 @@ describe("deliverReplies", () => {
 
       expect(sendMediaGroup).toHaveBeenCalledTimes(1);
       expect(sendPhoto).not.toHaveBeenCalled();
-      expect(loadWebMedia).not.toHaveBeenCalled();
       const media = sendMediaGroup.mock.calls[0][1];
       expect(media).toHaveLength(2);
       expect(media[0].type).toBe("photo");
-      expect(media[0].media).toBe("https://example.com/a.jpg");
       expect(media[1].type).toBe("photo");
     });
 
     it("sends mixed photos and videos as a media group", async () => {
       const { runtime, sendMediaGroup, bot } = createMediaGroupHarness();
+
+      mockMediaLoad("a.jpg", "image/jpeg", "img1");
+      mockMediaLoad("b.mp4", "video/mp4", "vid1");
 
       await deliverWith({
         replies: [{ mediaUrls: ["https://example.com/a.jpg", "https://example.com/b.mp4"] }],
@@ -993,6 +996,9 @@ describe("deliverReplies", () => {
 
     it("places caption only on the first item in the group", async () => {
       const { runtime, sendMediaGroup, bot } = createMediaGroupHarness();
+
+      mockMediaLoad("a.jpg", "image/jpeg", "img1");
+      mockMediaLoad("b.jpg", "image/jpeg", "img2");
 
       await deliverWith({
         replies: [
@@ -1015,6 +1021,9 @@ describe("deliverReplies", () => {
     it("sends caption overflow as a follow-up text message", async () => {
       const { runtime, sendMediaGroup, sendMessage, bot } = createMediaGroupHarness();
       const longCaption = "x".repeat(1025);
+
+      mockMediaLoad("a.jpg", "image/jpeg", "img1");
+      mockMediaLoad("b.jpg", "image/jpeg", "img2");
 
       await deliverWith({
         replies: [
@@ -1117,6 +1126,9 @@ describe("deliverReplies", () => {
     it("sends buttons as a follow-up message since sendMediaGroup has no reply_markup", async () => {
       const { runtime, sendMediaGroup, sendMessage, bot } = createMediaGroupHarness();
 
+      mockMediaLoad("a.jpg", "image/jpeg", "img1");
+      mockMediaLoad("b.jpg", "image/jpeg", "img2");
+
       await deliverWith({
         replies: [
           {
@@ -1148,6 +1160,9 @@ describe("deliverReplies", () => {
 
     it("button follow-up message preserves reply-to metadata", async () => {
       const { runtime, sendMediaGroup, sendMessage, bot } = createMediaGroupHarness();
+
+      mockMediaLoad("a.jpg", "image/jpeg", "img1");
+      mockMediaLoad("b.jpg", "image/jpeg", "img2");
 
       await deliverReplies({
         ...baseDeliveryParams,
@@ -1186,6 +1201,9 @@ describe("deliverReplies", () => {
     it("includes message_thread_id for DM topics in media groups", async () => {
       const { runtime, sendMediaGroup, bot } = createMediaGroupHarness();
 
+      mockMediaLoad("a.jpg", "image/jpeg", "img1");
+      mockMediaLoad("b.jpg", "image/jpeg", "img2");
+
       await deliverWith({
         replies: [{ mediaUrls: ["https://example.com/a.jpg", "https://example.com/b.jpg"] }],
         runtime,
@@ -1205,6 +1223,9 @@ describe("deliverReplies", () => {
     it("sets disable_notification when silent is true for media groups", async () => {
       const { runtime, sendMediaGroup, bot } = createMediaGroupHarness();
 
+      mockMediaLoad("a.jpg", "image/jpeg", "img1");
+      mockMediaLoad("b.jpg", "image/jpeg", "img2");
+
       await deliverWith({
         replies: [{ mediaUrls: ["https://example.com/a.jpg", "https://example.com/b.jpg"] }],
         runtime,
@@ -1223,6 +1244,9 @@ describe("deliverReplies", () => {
 
     it("applies reply_to_message_id on media group", async () => {
       const { runtime, sendMediaGroup, bot } = createMediaGroupHarness();
+
+      mockMediaLoad("a.jpg", "image/jpeg", "img1");
+      mockMediaLoad("b.jpg", "image/jpeg", "img2");
 
       await deliverReplies({
         ...baseDeliveryParams,
@@ -1282,6 +1306,9 @@ describe("deliverReplies", () => {
       const pinChatMessage = vi.fn().mockResolvedValue(true);
       const bot = createBot({ sendMediaGroup, pinChatMessage });
 
+      mockMediaLoad("a.jpg", "image/jpeg", "img1");
+      mockMediaLoad("b.jpg", "image/jpeg", "img2");
+
       await deliverWith({
         replies: [
           {
@@ -1295,25 +1322,6 @@ describe("deliverReplies", () => {
 
       expect(pinChatMessage).toHaveBeenCalledTimes(1);
       expect(pinChatMessage).toHaveBeenCalledWith("123", 100, { disable_notification: true });
-    });
-
-    it("downloads media for URLs with ambiguous extensions", async () => {
-      const { runtime, sendMediaGroup, bot } = createMediaGroupHarness();
-
-      // URLs without recognizable extensions require download for MIME detection.
-      mockMediaLoad("file1", "image/jpeg", "img1");
-      mockMediaLoad("file2", "image/png", "img2");
-
-      await deliverWith({
-        replies: [
-          { mediaUrls: ["https://example.com/media/file1", "https://example.com/media/file2"] },
-        ],
-        runtime,
-        bot,
-      });
-
-      expect(sendMediaGroup).toHaveBeenCalledTimes(1);
-      expect(loadWebMedia).toHaveBeenCalledTimes(2);
     });
   });
 });

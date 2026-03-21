@@ -113,26 +113,6 @@ function createCachingMediaLoader(base: typeof loadWebMedia): typeof loadWebMedi
 
 type GroupableMediaKind = "image" | "video";
 
-const PHOTO_EXTS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
-const VIDEO_EXTS = new Set([".mp4", ".mov", ".avi", ".webm", ".mkv"]);
-
-/** Infer groupable kind from a URL's file extension without downloading.
- *  Returns null for GIFs, ambiguous extensions, or non-HTTP(S) URLs. */
-function inferGroupableKindFromUrl(url: string): GroupableMediaKind | null {
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    const dot = parsed.pathname.lastIndexOf(".");
-    if (dot < 0) return null;
-    const ext = parsed.pathname.slice(dot).toLowerCase();
-    if (PHOTO_EXTS.has(ext)) return "image";
-    if (VIDEO_EXTS.has(ext)) return "video";
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 /** Returns true when the item count is in the 2-10 range and audioAsVoice is not requested.
  *  MIME-level groupability (photos/videos only) is validated lazily during media loading. */
 function isGroupableMediaList(mediaList: string[], reply: ReplyPayload): boolean {
@@ -169,36 +149,14 @@ async function deliverMediaGroupReply(params: {
   replyToMode: ReplyToMode;
   progress: DeliveryProgress;
 }): Promise<number | undefined | null> {
-  // Build InputMedia entries for the album. For remote URLs with a
-  // recognizable photo/video extension, pass the URL string directly to
-  // Telegram so we avoid buffering all items in memory at once. For local
-  // files or ambiguous extensions, download via mediaLoader and check MIME.
+  // Load all media and build InputMedia entries, bailing out if any item
+  // is not a groupable type (photo/video). Note: sendMediaGroup requires
+  // all items at once, so all buffers are held concurrently. This is an
+  // inherent trade-off of album delivery vs the per-item path which holds
+  // one buffer at a time.
   const inputMedia: Array<InputMediaPhoto | InputMediaVideo> = [];
   for (let i = 0; i < params.mediaList.length; i++) {
     const mediaUrl = params.mediaList[i]!;
-
-    // Caption is only attached to the first item in the group.
-    let captionOpts: { caption?: string; parse_mode?: "HTML" } = {};
-    if (i === 0) {
-      const { caption } = splitTelegramCaption(params.reply.text ?? undefined);
-      if (caption) {
-        const htmlCaption = renderTelegramHtmlText(caption, { tableMode: params.tableMode });
-        captionOpts = { caption: htmlCaption, parse_mode: "HTML" };
-      }
-    }
-
-    // Try URL-based inference first to avoid downloading.
-    const urlKind = inferGroupableKindFromUrl(mediaUrl);
-    if (urlKind) {
-      if (urlKind === "video") {
-        inputMedia.push(InputMediaBuilder.video(mediaUrl, captionOpts));
-      } else {
-        inputMedia.push(InputMediaBuilder.photo(mediaUrl, captionOpts));
-      }
-      continue;
-    }
-
-    // Fall back to downloading for MIME detection (local files, ambiguous extensions).
     const media = await params.mediaLoader(
       mediaUrl,
       buildOutboundMediaLoadOptions({ mediaLocalRoots: params.mediaLocalRoots }),
@@ -217,6 +175,17 @@ async function deliverMediaGroupReply(params: {
     }
     const fileName = media.fileName ?? "file";
     const file = new InputFile(media.buffer, fileName);
+
+    // Caption is only attached to the first item in the group.
+    let captionOpts: { caption?: string; parse_mode?: "HTML" } = {};
+    if (i === 0) {
+      const { caption } = splitTelegramCaption(params.reply.text ?? undefined);
+      if (caption) {
+        const htmlCaption = renderTelegramHtmlText(caption, { tableMode: params.tableMode });
+        captionOpts = { caption: htmlCaption, parse_mode: "HTML" };
+      }
+    }
+
     if (kind === "video") {
       inputMedia.push(InputMediaBuilder.video(file, captionOpts));
     } else {
