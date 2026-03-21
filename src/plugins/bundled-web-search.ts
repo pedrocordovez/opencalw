@@ -10,6 +10,16 @@ type BundledWebSearchPluginRegistration = (typeof bundledWebSearchPluginRegistra
 let bundledWebSearchProvidersCache: BundledWebSearchProviderEntry[] | null = null;
 let bundledWebSearchPluginIdsCache: string[] | null = null;
 
+const KNOWN_BUNDLED_WEB_SEARCH_PLUGIN_IDS = [
+  "brave",
+  "firecrawl",
+  "google",
+  "moonshot",
+  "perplexity",
+  "tavily",
+  "xai",
+] as const;
+
 function resolveBundledWebSearchPlugin(
   entry: BundledWebSearchPluginRegistration,
 ): BundledWebSearchPluginRegistration["plugin"] | null {
@@ -37,9 +47,8 @@ function listBundledWebSearchPluginRegistrations() {
 
 function loadBundledWebSearchPluginIds(): string[] {
   if (!bundledWebSearchPluginIdsCache) {
-    bundledWebSearchPluginIdsCache = listBundledWebSearchPluginRegistrations()
-      .map(({ plugin }) => plugin.id)
-      .toSorted((left, right) => left.localeCompare(right));
+    // Use known IDs first to avoid loading plugins on startup
+    bundledWebSearchPluginIdsCache = [...KNOWN_BUNDLED_WEB_SEARCH_PLUGIN_IDS];
   }
   return bundledWebSearchPluginIdsCache;
 }
