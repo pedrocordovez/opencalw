@@ -105,28 +105,50 @@ function escapeRegex(str: string): string {
 
 const AUTO_LINKED_ANCHOR_PATTERN = /<a\s+href="https?:\/\/([^"]+)"[^>]*>\1<\/a>/gi;
 const HTML_TAG_PATTERN = /(<\/?)([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*?>/gi;
-let fileReferencePattern: RegExp | undefined;
-let orphanedTldPattern: RegExp | undefined;
+let fileExtensionsPattern: string | null | undefined;
+let fileReferencePattern: RegExp | null | undefined;
+let orphanedTldPattern: RegExp | null | undefined;
 
-function getFileReferencePattern(): RegExp {
-  if (fileReferencePattern) {
+function getFileExtensionsPattern(): string | null {
+  if (fileExtensionsPattern !== undefined) {
+    return fileExtensionsPattern;
+  }
+  if (!FILE_REF_EXTENSIONS_WITH_TLD || !(Symbol.iterator in FILE_REF_EXTENSIONS_WITH_TLD)) {
+    fileExtensionsPattern = null;
+    return fileExtensionsPattern;
+  }
+  const pattern = Array.from(FILE_REF_EXTENSIONS_WITH_TLD).map(escapeRegex).join("|");
+  fileExtensionsPattern = pattern.length > 0 ? pattern : null;
+  return fileExtensionsPattern;
+}
+
+function getFileReferencePattern(): RegExp | null {
+  if (fileReferencePattern !== undefined) {
     return fileReferencePattern;
   }
-  const fileExtensionsPattern = Array.from(FILE_REF_EXTENSIONS_WITH_TLD).map(escapeRegex).join("|");
+  const extensions = getFileExtensionsPattern();
+  if (!extensions) {
+    fileReferencePattern = null;
+    return fileReferencePattern;
+  }
   fileReferencePattern = new RegExp(
-    `(^|[^a-zA-Z0-9_\\-/])([a-zA-Z0-9_.\\-./]+\\.(?:${fileExtensionsPattern}))(?=$|[^a-zA-Z0-9_\\-/])`,
+    `(^|[^a-zA-Z0-9_\\-/])([a-zA-Z0-9_.\\-./]+\\.(?:${extensions}))(?=$|[^a-zA-Z0-9_\\-/])`,
     "gi",
   );
   return fileReferencePattern;
 }
 
-function getOrphanedTldPattern(): RegExp {
-  if (orphanedTldPattern) {
+function getOrphanedTldPattern(): RegExp | null {
+  if (orphanedTldPattern !== undefined) {
     return orphanedTldPattern;
   }
-  const fileExtensionsPattern = Array.from(FILE_REF_EXTENSIONS_WITH_TLD).map(escapeRegex).join("|");
+  const extensions = getFileExtensionsPattern();
+  if (!extensions) {
+    orphanedTldPattern = null;
+    return orphanedTldPattern;
+  }
   orphanedTldPattern = new RegExp(
-    `([^a-zA-Z0-9]|^)([A-Za-z]\\.(?:${fileExtensionsPattern}))(?=[^a-zA-Z0-9/]|$)`,
+    `([^a-zA-Z0-9]|^)([A-Za-z]\\.(?:${extensions}))(?=[^a-zA-Z0-9/]|$)`,
     "g",
   );
   return orphanedTldPattern;
@@ -151,8 +173,13 @@ function wrapSegmentFileRefs(
   if (!text || codeDepth > 0 || preDepth > 0 || anchorDepth > 0) {
     return text;
   }
-  const wrappedStandalone = text.replace(getFileReferencePattern(), wrapStandaloneFileRef);
-  return wrappedStandalone.replace(getOrphanedTldPattern(), (match, prefix: string, tld: string) =>
+  const fileRefPattern = getFileReferencePattern();
+  const orphanPattern = getOrphanedTldPattern();
+  if (!fileRefPattern || !orphanPattern) {
+    return text;
+  }
+  const wrappedStandalone = text.replace(fileRefPattern, wrapStandaloneFileRef);
+  return wrappedStandalone.replace(orphanPattern, (match, prefix: string, tld: string) =>
     prefix === ">" ? match : `${prefix}<code>${escapeHtml(tld)}</code>`,
   );
 }
