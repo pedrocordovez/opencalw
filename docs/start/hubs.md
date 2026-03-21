@@ -164,9 +164,9 @@ Use these hubs to discover every page, including deep dives and reference docs t
 ## Extensions + plugins
 
 - [Plugins overview](/tools/plugin)
-- [Building extensions](/plugins/building-extensions)
+- [Building plugins](/plugins/building-plugins)
 - [Plugin manifest](/plugins/manifest)
-- [Plugin API overview](/tools/plugin#plugin-api-overview)
+- [Agent tools](/plugins/building-plugins#registering-agent-tools)
 - [Plugin bundles](/plugins/bundles)
 - [Community plugins](/plugins/community)
 - [Capability cookbook](/tools/capability-cookbook)
