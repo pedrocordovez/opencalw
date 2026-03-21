@@ -20,6 +20,7 @@ import { danger, logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import { loadWebMedia } from "openclaw/plugin-sdk/web-media";
 import type { TelegramInlineButtons } from "../button-types.js";
 import { splitTelegramCaption } from "../caption.js";
+import { retryTelegramPreConnectSend } from "../final-reply-retry.js";
 import {
   markdownToTelegramChunks,
   markdownToTelegramHtml,
@@ -94,6 +95,7 @@ async function deliverTextReply(params: {
   bot: Bot;
   chatId: string;
   runtime: RuntimeEnv;
+  abortSignal?: AbortSignal;
   thread?: TelegramThreadSpec | null;
   chunkText: ChunkTextFn;
   replyText: string;
@@ -129,6 +131,7 @@ async function deliverTextReply(params: {
           linkPreview: params.linkPreview,
           silent: params.silent,
           replyMarkup,
+          abortSignal: params.abortSignal,
         },
       );
       if (firstDeliveredMessageId == null) {
@@ -143,6 +146,7 @@ async function sendPendingFollowUpText(params: {
   bot: Bot;
   chatId: string;
   runtime: RuntimeEnv;
+  abortSignal?: AbortSignal;
   thread?: TelegramThreadSpec | null;
   chunkText: ChunkTextFn;
   text: string;
@@ -169,6 +173,7 @@ async function sendPendingFollowUpText(params: {
         linkPreview: params.linkPreview,
         silent: params.silent,
         replyMarkup,
+        abortSignal: params.abortSignal,
       });
     },
   });
@@ -192,6 +197,7 @@ async function sendTelegramVoiceFallbackText(opts: {
   bot: Bot;
   chatId: string;
   runtime: RuntimeEnv;
+  abortSignal?: AbortSignal;
   text: string;
   chunkText: (markdown: string) => ReturnType<typeof markdownToTelegramChunks>;
   replyToId?: number;
@@ -217,6 +223,7 @@ async function sendTelegramVoiceFallbackText(opts: {
       linkPreview: opts.linkPreview,
       silent: opts.silent,
       replyMarkup: !appliedReplyTo ? opts.replyMarkup : undefined,
+      abortSignal: opts.abortSignal,
     });
     if (firstDeliveredMessageId == null) {
       firstDeliveredMessageId = messageId;
@@ -234,6 +241,7 @@ async function deliverMediaReply(params: {
   bot: Bot;
   chatId: string;
   runtime: RuntimeEnv;
+  abortSignal?: AbortSignal;
   thread?: TelegramThreadSpec | null;
   tableMode?: MarkdownTableMode;
   mediaLocalRoots?: readonly string[];
@@ -291,39 +299,57 @@ async function deliverMediaReply(params: {
       }),
     };
     if (isGif) {
-      const result = await sendTelegramWithThreadFallback({
-        operation: "sendAnimation",
-        runtime: params.runtime,
-        thread: params.thread,
-        requestParams: mediaParams,
-        send: (effectiveParams) =>
-          params.bot.api.sendAnimation(params.chatId, file, { ...effectiveParams }),
+      const result = await retryTelegramPreConnectSend({
+        operationLabel: "sendAnimation",
+        log: params.runtime.log,
+        abortSignal: params.abortSignal,
+        deliver: () =>
+          sendTelegramWithThreadFallback({
+            operation: "sendAnimation",
+            runtime: params.runtime,
+            thread: params.thread,
+            requestParams: mediaParams,
+            send: (effectiveParams) =>
+              params.bot.api.sendAnimation(params.chatId, file, { ...effectiveParams }),
+          }),
       });
       if (firstDeliveredMessageId == null) {
         firstDeliveredMessageId = result.message_id;
       }
       markDelivered(params.progress);
     } else if (kind === "image") {
-      const result = await sendTelegramWithThreadFallback({
-        operation: "sendPhoto",
-        runtime: params.runtime,
-        thread: params.thread,
-        requestParams: mediaParams,
-        send: (effectiveParams) =>
-          params.bot.api.sendPhoto(params.chatId, file, { ...effectiveParams }),
+      const result = await retryTelegramPreConnectSend({
+        operationLabel: "sendPhoto",
+        log: params.runtime.log,
+        abortSignal: params.abortSignal,
+        deliver: () =>
+          sendTelegramWithThreadFallback({
+            operation: "sendPhoto",
+            runtime: params.runtime,
+            thread: params.thread,
+            requestParams: mediaParams,
+            send: (effectiveParams) =>
+              params.bot.api.sendPhoto(params.chatId, file, { ...effectiveParams }),
+          }),
       });
       if (firstDeliveredMessageId == null) {
         firstDeliveredMessageId = result.message_id;
       }
       markDelivered(params.progress);
     } else if (kind === "video") {
-      const result = await sendTelegramWithThreadFallback({
-        operation: "sendVideo",
-        runtime: params.runtime,
-        thread: params.thread,
-        requestParams: mediaParams,
-        send: (effectiveParams) =>
-          params.bot.api.sendVideo(params.chatId, file, { ...effectiveParams }),
+      const result = await retryTelegramPreConnectSend({
+        operationLabel: "sendVideo",
+        log: params.runtime.log,
+        abortSignal: params.abortSignal,
+        deliver: () =>
+          sendTelegramWithThreadFallback({
+            operation: "sendVideo",
+            runtime: params.runtime,
+            thread: params.thread,
+            requestParams: mediaParams,
+            send: (effectiveParams) =>
+              params.bot.api.sendVideo(params.chatId, file, { ...effectiveParams }),
+          }),
       });
       if (firstDeliveredMessageId == null) {
         firstDeliveredMessageId = result.message_id;
@@ -341,14 +367,20 @@ async function deliverMediaReply(params: {
           requestParams: typeof mediaParams,
           shouldLog?: (err: unknown) => boolean,
         ) => {
-          const result = await sendTelegramWithThreadFallback({
-            operation: "sendVoice",
-            runtime: params.runtime,
-            thread: params.thread,
-            requestParams,
-            shouldLog,
-            send: (effectiveParams) =>
-              params.bot.api.sendVoice(params.chatId, file, { ...effectiveParams }),
+          const result = await retryTelegramPreConnectSend({
+            operationLabel: "sendVoice",
+            log: params.runtime.log,
+            abortSignal: params.abortSignal,
+            deliver: () =>
+              sendTelegramWithThreadFallback({
+                operation: "sendVoice",
+                runtime: params.runtime,
+                thread: params.thread,
+                requestParams,
+                shouldLog,
+                send: (effectiveParams) =>
+                  params.bot.api.sendVoice(params.chatId, file, { ...effectiveParams }),
+              }),
           });
           if (firstDeliveredMessageId == null) {
             firstDeliveredMessageId = result.message_id;
@@ -376,6 +408,7 @@ async function deliverMediaReply(params: {
               bot: params.bot,
               chatId: params.chatId,
               runtime: params.runtime,
+              abortSignal: params.abortSignal,
               text: fallbackText,
               chunkText: params.chunkText,
               replyToId: voiceFallbackReplyTo,
@@ -406,6 +439,7 @@ async function deliverMediaReply(params: {
                 bot: params.bot,
                 chatId: params.chatId,
                 runtime: params.runtime,
+                abortSignal: params.abortSignal,
                 text: fallbackText,
                 chunkText: params.chunkText,
                 replyToId: undefined,
@@ -421,13 +455,19 @@ async function deliverMediaReply(params: {
           throw voiceErr;
         }
       } else {
-        const result = await sendTelegramWithThreadFallback({
-          operation: "sendAudio",
-          runtime: params.runtime,
-          thread: params.thread,
-          requestParams: mediaParams,
-          send: (effectiveParams) =>
-            params.bot.api.sendAudio(params.chatId, file, { ...effectiveParams }),
+        const result = await retryTelegramPreConnectSend({
+          operationLabel: "sendAudio",
+          log: params.runtime.log,
+          abortSignal: params.abortSignal,
+          deliver: () =>
+            sendTelegramWithThreadFallback({
+              operation: "sendAudio",
+              runtime: params.runtime,
+              thread: params.thread,
+              requestParams: mediaParams,
+              send: (effectiveParams) =>
+                params.bot.api.sendAudio(params.chatId, file, { ...effectiveParams }),
+            }),
         });
         if (firstDeliveredMessageId == null) {
           firstDeliveredMessageId = result.message_id;
@@ -435,13 +475,19 @@ async function deliverMediaReply(params: {
         markDelivered(params.progress);
       }
     } else {
-      const result = await sendTelegramWithThreadFallback({
-        operation: "sendDocument",
-        runtime: params.runtime,
-        thread: params.thread,
-        requestParams: mediaParams,
-        send: (effectiveParams) =>
-          params.bot.api.sendDocument(params.chatId, file, { ...effectiveParams }),
+      const result = await retryTelegramPreConnectSend({
+        operationLabel: "sendDocument",
+        log: params.runtime.log,
+        abortSignal: params.abortSignal,
+        deliver: () =>
+          sendTelegramWithThreadFallback({
+            operation: "sendDocument",
+            runtime: params.runtime,
+            thread: params.thread,
+            requestParams: mediaParams,
+            send: (effectiveParams) =>
+              params.bot.api.sendDocument(params.chatId, file, { ...effectiveParams }),
+          }),
       });
       if (firstDeliveredMessageId == null) {
         firstDeliveredMessageId = result.message_id;
@@ -454,6 +500,7 @@ async function deliverMediaReply(params: {
         bot: params.bot,
         chatId: params.chatId,
         runtime: params.runtime,
+        abortSignal: params.abortSignal,
         thread: params.thread,
         chunkText: params.chunkText,
         text: pendingFollowUpText,
@@ -584,6 +631,8 @@ export async function deliverReplies(params: {
   silent?: boolean;
   /** Optional quote text for Telegram reply_parameters. */
   replyQuoteText?: string;
+  /** Optional abort signal for pre-connect send backoff sleeps. */
+  abortSignal?: AbortSignal;
   /** Override media loader (tests). */
   mediaLoader?: typeof loadWebMedia;
 }): Promise<{ delivered: boolean }> {
@@ -659,6 +708,7 @@ export async function deliverReplies(params: {
           bot: params.bot,
           chatId: params.chatId,
           runtime: params.runtime,
+          abortSignal: params.abortSignal,
           thread: params.thread,
           chunkText,
           replyText: reply.text || "",
@@ -677,6 +727,7 @@ export async function deliverReplies(params: {
           bot: params.bot,
           chatId: params.chatId,
           runtime: params.runtime,
+          abortSignal: params.abortSignal,
           thread: params.thread,
           tableMode: params.tableMode,
           mediaLocalRoots: params.mediaLocalRoots,

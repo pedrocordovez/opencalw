@@ -15,8 +15,24 @@ const TELEGRAM_POLL_RESTART_POLICY = {
 };
 
 const POLL_STALL_THRESHOLD_MS = 90_000;
+const TELEGRAM_LONG_POLL_TIMEOUT_MS = 30_000;
+const MIN_POLL_STALL_THRESHOLD_MS = TELEGRAM_LONG_POLL_TIMEOUT_MS + 1_000;
 const POLL_WATCHDOG_INTERVAL_MS = 30_000;
 const POLL_STOP_GRACE_MS = 15_000;
+
+const resolvePollStallThresholdMs = (value: number | undefined): number => {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return POLL_STALL_THRESHOLD_MS;
+  }
+  return Math.max(Math.floor(value), MIN_POLL_STALL_THRESHOLD_MS);
+};
+
+const resolvePollWatchdogIntervalMs = (pollStallThresholdMs: number): number => {
+  return Math.min(
+    POLL_WATCHDOG_INTERVAL_MS,
+    Math.max(1_000, pollStallThresholdMs - TELEGRAM_LONG_POLL_TIMEOUT_MS),
+  );
+};
 
 const waitForGracefulStop = async (stop: () => Promise<void>) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -50,12 +66,17 @@ type TelegramPollingSessionOpts = {
   log: (line: string) => void;
   /** Pre-resolved Telegram transport to reuse across bot instances */
   telegramTransport?: TelegramTransport;
+  /** Polling stall detection threshold in milliseconds. Default: 90_000 */
+  pollStallThresholdMs?: number;
 };
 
 export class TelegramPollingSession {
   #restartAttempts = 0;
   #webhookCleared = false;
   #forceRestarted = false;
+  #outboundRestartSignaled = false;
+  #pollCycleCounter = 0;
+  #activePollCycleId = 0;
   #activeRunner: ReturnType<typeof run> | undefined;
   #activeFetchAbort: AbortController | undefined;
 
@@ -71,6 +92,29 @@ export class TelegramPollingSession {
 
   abortActiveFetch() {
     this.#activeFetchAbort?.abort();
+  }
+
+  signalRecoverableOutboundNetworkError(err: unknown, pollCycleId?: number) {
+    if (this.opts.abortSignal?.aborted || this.#outboundRestartSignaled) {
+      return;
+    }
+    if (
+      typeof pollCycleId === "number" &&
+      (pollCycleId === 0 || this.#activePollCycleId !== pollCycleId)
+    ) {
+      return;
+    }
+    const activeRunner = this.#activeRunner;
+    if (!activeRunner || !activeRunner.isRunning()) {
+      return;
+    }
+    this.#outboundRestartSignaled = true;
+    this.#forceRestarted = true;
+    this.opts.log(
+      `[telegram] Restarting polling after outbound network error: ${formatErrorMessage(err)}`,
+    );
+    this.abortActiveFetch();
+    void activeRunner.stop().catch(() => {});
   }
 
   async runUntilAbort(): Promise<void> {
@@ -126,6 +170,7 @@ export class TelegramPollingSession {
   async #createPollingBot(): Promise<TelegramBot | undefined> {
     const fetchAbortController = new AbortController();
     this.#activeFetchAbort = fetchAbortController;
+    const pollCycleId = this.#pollCycleCounter + 1;
     try {
       return createTelegramBot({
         token: this.opts.token,
@@ -139,6 +184,9 @@ export class TelegramPollingSession {
           onUpdateId: this.opts.persistUpdateId,
         },
         telegramTransport: this.opts.telegramTransport,
+        onRecoverableSendChatActionNetworkFailure: ({ error }) => {
+          this.signalRecoverableOutboundNetworkError(error, pollCycleId);
+        },
       });
     } catch (err) {
       await this.#waitBeforeRetryOnRecoverableSetupError(err, "Telegram setup network error");
@@ -184,6 +232,11 @@ export class TelegramPollingSession {
 
   async #runPollingCycle(bot: TelegramBot): Promise<"continue" | "exit"> {
     await this.#confirmPersistedOffset(bot);
+    this.#outboundRestartSignaled = false;
+    const pollCycleId = ++this.#pollCycleCounter;
+    this.#activePollCycleId = pollCycleId;
+    const pollStallThresholdMs = resolvePollStallThresholdMs(this.opts.pollStallThresholdMs);
+    const pollWatchdogIntervalMs = resolvePollWatchdogIntervalMs(pollStallThresholdMs);
 
     let lastGetUpdatesAt = Date.now();
     bot.api.config.use((prev, method, payload, signal) => {
@@ -230,7 +283,9 @@ export class TelegramPollingSession {
         return;
       }
       const elapsed = Date.now() - lastGetUpdatesAt;
-      if (elapsed > POLL_STALL_THRESHOLD_MS && runner.isRunning()) {
+      const hasPendingUpdates =
+        typeof runner.size === "function" ? Number(runner.size()) > 0 : false;
+      if (elapsed > pollStallThresholdMs && runner.isRunning() && !hasPendingUpdates) {
         stalledRestart = true;
         this.opts.log(
           `[telegram] Polling stall detected (no getUpdates for ${formatDurationPrecise(elapsed)}); forcing restart.`,
@@ -249,7 +304,7 @@ export class TelegramPollingSession {
           }, POLL_STOP_GRACE_MS);
         }
       }
-    }, POLL_WATCHDOG_INTERVAL_MS);
+    }, pollWatchdogIntervalMs);
 
     this.opts.abortSignal?.addEventListener("abort", stopOnAbort, { once: true });
     try {
@@ -295,6 +350,9 @@ export class TelegramPollingSession {
       await waitForGracefulStop(stopRunner);
       await waitForGracefulStop(stopBot);
       this.#activeRunner = undefined;
+      if (this.#activePollCycleId === pollCycleId) {
+        this.#activePollCycleId = 0;
+      }
       if (this.#activeFetchAbort === fetchAbortController) {
         this.#activeFetchAbort = undefined;
       }

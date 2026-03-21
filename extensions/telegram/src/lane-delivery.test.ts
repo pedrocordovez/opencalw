@@ -8,6 +8,20 @@ import {
   type LaneName,
 } from "./lane-delivery.js";
 
+const { computeBackoff, sleepWithAbort } = vi.hoisted(() => ({
+  computeBackoff: vi.fn(() => 0),
+  sleepWithAbort: vi.fn(async () => undefined),
+}));
+
+vi.mock("openclaw/plugin-sdk/infra-runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("openclaw/plugin-sdk/infra-runtime")>();
+  return {
+    ...actual,
+    computeBackoff,
+    sleepWithAbort,
+  };
+});
+
 const HELLO_FINAL = "Hello final";
 
 function createHarness(params?: {
@@ -17,6 +31,7 @@ function createHarness(params?: {
   answerStream?: DraftLaneState["stream"];
   answerHasStreamedMessage?: boolean;
   answerLastPartialText?: string;
+  abortSignal?: AbortSignal;
 }) {
   const answer =
     params?.answerStream ?? createTestDraftStream({ messageId: params?.answerMessageId });
@@ -63,6 +78,7 @@ function createHarness(params?: {
     activePreviewLifecycleByLane: { ...activePreviewLifecycleByLane },
     retainPreviewOnCleanupByLane: { ...retainPreviewOnCleanupByLane },
     draftMaxChars: params?.draftMaxChars ?? 4_096,
+    abortSignal: params?.abortSignal,
     applyTextToPayload: (payload: ReplyPayload, text: string) => ({ ...payload, text }),
     sendPayload,
     flushDraftLane,
@@ -150,6 +166,190 @@ function expectPreviewFinalized(
 }
 
 describe("createLaneTextDeliverer", () => {
+  it("retries final preview edits on recoverable network errors before retaining/fallback", async () => {
+    const harness = createHarness({ answerMessageId: 999 });
+    harness.editPreview
+      .mockRejectedValueOnce(new Error("timeout after Telegram accepted send"))
+      .mockRejectedValueOnce(new Error("timeout after Telegram accepted send"))
+      .mockResolvedValueOnce(undefined);
+
+    const result = await deliverFinalAnswer(harness, HELLO_FINAL);
+
+    expect(result.kind).toBe("preview-finalized");
+    expect(harness.editPreview).toHaveBeenCalledTimes(3);
+    expect(harness.sendPayload).not.toHaveBeenCalled();
+    expect(computeBackoff).toHaveBeenCalledTimes(2);
+    expect(sleepWithAbort).toHaveBeenCalledTimes(2);
+    expect(harness.log).toHaveBeenCalledWith(
+      expect.stringContaining("preview final edit hit recoverable network error; retrying"),
+    );
+  });
+
+  it("falls back to send when a final preview edit is aborted by the caller", async () => {
+    computeBackoff.mockClear();
+    sleepWithAbort.mockClear();
+    const abortController = new AbortController();
+    abortController.abort(new Error("poller restart"));
+    const harness = createHarness({
+      answerMessageId: 999,
+      abortSignal: abortController.signal,
+    });
+    const abortErr = Object.assign(new Error("The operation was aborted"), {
+      name: "AbortError",
+    });
+    harness.editPreview.mockRejectedValueOnce(abortErr);
+
+    const result = await deliverFinalAnswer(harness, HELLO_FINAL);
+
+    expect(result.kind).toBe("sent");
+    expect(harness.editPreview).toHaveBeenCalledTimes(1);
+    expect(computeBackoff).not.toHaveBeenCalled();
+    expect(sleepWithAbort).not.toHaveBeenCalled();
+    expect(harness.sendPayload).toHaveBeenCalledWith(
+      expect.objectContaining({ text: HELLO_FINAL }),
+    );
+    expect(harness.log).toHaveBeenCalledWith(
+      expect.stringContaining("preview final edit aborted before completion; falling back"),
+    );
+  });
+
+  it("retains preview when ambiguous final-edit retries are aborted during backoff", async () => {
+    computeBackoff.mockClear();
+    sleepWithAbort.mockClear();
+    const abortController = new AbortController();
+    const harness = createHarness({
+      answerMessageId: 999,
+      abortSignal: abortController.signal,
+    });
+    harness.editPreview.mockRejectedValueOnce(new Error("timeout after Telegram accepted send"));
+    sleepWithAbort.mockImplementationOnce(async () => {
+      const abortErr = Object.assign(new Error("The operation was aborted"), {
+        name: "AbortError",
+      });
+      abortController.abort(new Error("poller restart"));
+      throw new Error("aborted", { cause: abortErr });
+    });
+
+    await expectFinalPreviewRetained({
+      harness,
+      expectedLogSnippet: "aborted after ambiguous network failure; keeping existing preview",
+    });
+
+    expect(harness.editPreview).toHaveBeenCalledTimes(1);
+    expect(sleepWithAbort).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains preview when an ambiguous retry chain aborts during a later pre-connect backoff", async () => {
+    computeBackoff.mockClear();
+    sleepWithAbort.mockClear();
+    const abortController = new AbortController();
+    const harness = createHarness({
+      answerMessageId: 999,
+      abortSignal: abortController.signal,
+    });
+    const preConnectErr = Object.assign(new Error("connect ECONNREFUSED"), {
+      code: "ECONNREFUSED",
+    });
+    harness.editPreview
+      .mockRejectedValueOnce(new Error("timeout after Telegram accepted send"))
+      .mockRejectedValueOnce(preConnectErr);
+    sleepWithAbort
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => {
+        const abortErr = Object.assign(new Error("The operation was aborted"), {
+          name: "AbortError",
+        });
+        abortController.abort(new Error("poller restart"));
+        throw new Error("aborted", { cause: abortErr });
+      });
+
+    await expectFinalPreviewRetained({
+      harness,
+      expectedLogSnippet: "aborted after ambiguous network failure; keeping existing preview",
+    });
+
+    expect(harness.editPreview).toHaveBeenCalledTimes(2);
+    expect(computeBackoff).toHaveBeenCalledTimes(2);
+    expect(sleepWithAbort).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains preview when a retried ambiguous final edit aborts mid-request", async () => {
+    computeBackoff.mockClear();
+    sleepWithAbort.mockClear();
+    const abortController = new AbortController();
+    const abortErr = Object.assign(new Error("The operation was aborted"), {
+      name: "AbortError",
+    });
+    const harness = createHarness({
+      answerMessageId: 999,
+      abortSignal: abortController.signal,
+    });
+    harness.editPreview
+      .mockRejectedValueOnce(new Error("timeout after Telegram accepted send"))
+      .mockImplementationOnce(async () => {
+        abortController.abort(new Error("poller restart"));
+        throw abortErr;
+      });
+
+    await expectFinalPreviewRetained({
+      harness,
+      expectedLogSnippet: "aborted after ambiguous network failure; keeping existing preview",
+    });
+
+    expect(harness.editPreview).toHaveBeenCalledTimes(2);
+    expect(computeBackoff).toHaveBeenCalledTimes(1);
+    expect(sleepWithAbort).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains preview when an ambiguous retry chain later ends with pre-connect failure", async () => {
+    computeBackoff.mockClear();
+    sleepWithAbort.mockClear();
+    const abortController = new AbortController();
+    const harness = createHarness({
+      answerMessageId: 999,
+      abortSignal: abortController.signal,
+    });
+    const preConnectErr = Object.assign(new Error("connect ECONNREFUSED"), {
+      code: "ECONNREFUSED",
+    });
+    harness.editPreview
+      .mockRejectedValueOnce(new Error("timeout after Telegram accepted send"))
+      .mockImplementationOnce(async () => {
+        abortController.abort(new Error("poller restart"));
+        throw preConnectErr;
+      });
+
+    await expectFinalPreviewRetained({
+      harness,
+      expectedLogSnippet: "failed after ambiguous network retry chain; keeping existing preview",
+    });
+
+    expect(harness.editPreview).toHaveBeenCalledTimes(2);
+    expect(computeBackoff).toHaveBeenCalledTimes(1);
+    expect(sleepWithAbort).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains preview when an ambiguous retry chain later ends with 4xx rejection", async () => {
+    computeBackoff.mockClear();
+    sleepWithAbort.mockClear();
+    const harness = createHarness({ answerMessageId: 999 });
+    const rejectionErr = Object.assign(new Error("429: Too Many Requests"), {
+      error_code: 429,
+    });
+    harness.editPreview
+      .mockRejectedValueOnce(new Error("timeout after Telegram accepted send"))
+      .mockRejectedValueOnce(rejectionErr);
+
+    await expectFinalPreviewRetained({
+      harness,
+      expectedLogSnippet: "failed after ambiguous network retry chain; keeping existing preview",
+    });
+
+    expect(harness.editPreview).toHaveBeenCalledTimes(2);
+    expect(computeBackoff).toHaveBeenCalledTimes(1);
+    expect(sleepWithAbort).toHaveBeenCalledTimes(1);
+  });
+
   it("finalizes text-only replies by editing an existing preview message", async () => {
     const harness = createHarness({ answerMessageId: 999 });
 

@@ -65,6 +65,10 @@ export type TelegramBotOptions = {
   /** Pre-resolved Telegram transport to reuse across bot instances. If not provided, creates a new one. */
   telegramTransport?: TelegramTransport;
   telegramDeps?: TelegramBotDeps;
+  onRecoverableSendChatActionNetworkFailure?: (params: {
+    error: unknown;
+    consecutiveFailures: number;
+  }) => void | Promise<void>;
 };
 
 export { getTelegramSequentialKey };
@@ -120,6 +124,20 @@ function extractTelegramApiMethod(input: TelegramFetchInput): string | null {
   }
 }
 
+function shouldMarkTelegramNetworkHealthy(response: Response): boolean {
+  if (response.ok) {
+    return true;
+  }
+  if (response.status < 400 || response.status >= 500 || response.status === 407) {
+    return false;
+  }
+  // Telegram Bot API rejections are JSON responses. Proxy-generated 4xx responses
+  // such as 407 often come back as plaintext/HTML before the request ever reaches
+  // Telegram, so they must not clear the outage streak.
+  const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+  return contentType.includes("application/json");
+}
+
 export function createTelegramBot(opts: TelegramBotOptions) {
   const botRuntime = telegramBotRuntimeForTest ?? DEFAULT_TELEGRAM_BOT_RUNTIME;
   const runtime: RuntimeEnv = opts.runtime ?? createNonExitingRuntime();
@@ -163,6 +181,7 @@ export function createTelegramBot(opts: TelegramBotOptions) {
   const fetchForClient = telegramTransport.fetch as unknown as NonNullable<
     ApiClientOptions["fetch"]
   >;
+  let noteTelegramNetworkHealthy: (() => void) | undefined;
 
   // When a shutdown abort signal is provided, wrap fetch so every Telegram API request
   // (especially long-polling getUpdates) aborts immediately on shutdown. Without this,
@@ -211,18 +230,25 @@ export function createTelegramBot(opts: TelegramBotOptions) {
   if (finalFetch) {
     const baseFetch = finalFetch;
     finalFetch = ((input: TelegramFetchInput, init?: TelegramFetchInit) => {
-      return Promise.resolve(baseFetch(input, init)).catch((err: unknown) => {
-        try {
-          tagTelegramNetworkError(err, {
-            method: extractTelegramApiMethod(input),
-            url: readRequestUrl(input),
-          });
-        } catch {
-          // Tagging is best-effort; preserve the original fetch failure if the
-          // error object cannot accept extra metadata.
-        }
-        throw err;
-      });
+      return Promise.resolve(baseFetch(input, init))
+        .then((response) => {
+          if (shouldMarkTelegramNetworkHealthy(response)) {
+            noteTelegramNetworkHealthy?.();
+          }
+          return response;
+        })
+        .catch((err: unknown) => {
+          try {
+            tagTelegramNetworkError(err, {
+              method: extractTelegramApiMethod(input),
+              url: readRequestUrl(input),
+            });
+          } catch {
+            // Tagging is best-effort; preserve the original fetch failure if the
+            // error object cannot accept extra metadata.
+          }
+          throw err;
+        });
     }) as unknown as NonNullable<ApiClientOptions["fetch"]>;
   }
 
@@ -483,7 +509,11 @@ export function createTelegramBot(opts: TelegramBotOptions) {
         threadParams as Parameters<typeof bot.api.sendChatAction>[2],
       ),
     logger: (message) => logVerbose(`telegram: ${message}`),
+    onRecoverableNetworkFailure: opts.onRecoverableSendChatActionNetworkFailure,
   });
+  noteTelegramNetworkHealthy = () => {
+    sendChatActionHandler.noteNetworkHealthy();
+  };
 
   const processMessage = createTelegramMessageProcessor({
     bot,

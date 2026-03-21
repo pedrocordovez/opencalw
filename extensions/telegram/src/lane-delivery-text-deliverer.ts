@@ -1,3 +1,4 @@
+import { computeBackoff, readErrorName, sleepWithAbort } from "openclaw/plugin-sdk/infra-runtime";
 import { resolveSendableOutboundReplyParts } from "openclaw/plugin-sdk/reply-payload";
 import type { ReplyPayload } from "openclaw/plugin-sdk/reply-runtime";
 import type { TelegramInlineButtons } from "./button-types.js";
@@ -8,10 +9,26 @@ import {
   isTelegramClientRejection,
 } from "./network-errors.js";
 
+const TELEGRAM_PREVIEW_EDIT_RETRY_POLICY = {
+  initialMs: 1000,
+  maxMs: 10_000,
+  factor: 2,
+  jitter: 0.2,
+};
+const TELEGRAM_PREVIEW_EDIT_MAX_ATTEMPTS = 4;
 const MESSAGE_NOT_MODIFIED_RE =
   /400:\s*Bad Request:\s*message is not modified|MESSAGE_NOT_MODIFIED/i;
 const MESSAGE_NOT_FOUND_RE =
   /400:\s*Bad Request:\s*message to edit not found|MESSAGE_ID_INVALID|message can't be edited/i;
+const PREVIEW_EDIT_ABORTED_AFTER_PRECONNECT_FAILURE = Symbol(
+  "openclaw.telegram.preview-edit-aborted-after-preconnect-failure",
+);
+const PREVIEW_EDIT_ABORTED_AFTER_AMBIGUOUS_RETRY = Symbol(
+  "openclaw.telegram.preview-edit-aborted-after-ambiguous-retry",
+);
+const PREVIEW_EDIT_FAILED_AFTER_AMBIGUOUS_RETRY = Symbol(
+  "openclaw.telegram.preview-edit-failed-after-ambiguous-retry",
+);
 
 function extractErrorText(err: unknown): string {
   return typeof err === "string"
@@ -36,6 +53,64 @@ function isMessageNotModifiedError(err: unknown): boolean {
  */
 function isMissingPreviewMessageError(err: unknown): boolean {
   return MESSAGE_NOT_FOUND_RE.test(extractErrorText(err));
+}
+
+function isAbortError(err: unknown): boolean {
+  return readErrorName(err) === "AbortError";
+}
+
+function isWrappedAbortError(err: unknown): boolean {
+  return (
+    extractErrorText(err).trim().toLowerCase() === "aborted" && isAbortError((err as Error).cause)
+  );
+}
+
+function isAnyAbortError(err: unknown): boolean {
+  return isAbortError(err) || isWrappedAbortError(err);
+}
+
+function markPreviewEditAbortKind(
+  err: unknown,
+  marker:
+    | typeof PREVIEW_EDIT_ABORTED_AFTER_PRECONNECT_FAILURE
+    | typeof PREVIEW_EDIT_ABORTED_AFTER_AMBIGUOUS_RETRY,
+): void {
+  if (!err || typeof err !== "object") {
+    return;
+  }
+  Object.defineProperty(err, marker, {
+    value: true,
+    configurable: true,
+  });
+}
+
+function hasPreviewEditAbortKind(
+  err: unknown,
+  marker:
+    | typeof PREVIEW_EDIT_ABORTED_AFTER_PRECONNECT_FAILURE
+    | typeof PREVIEW_EDIT_ABORTED_AFTER_AMBIGUOUS_RETRY,
+): boolean {
+  return !!err && typeof err === "object" && Boolean((err as Record<PropertyKey, unknown>)[marker]);
+}
+
+function markPreviewEditFailureKind(
+  err: unknown,
+  marker: typeof PREVIEW_EDIT_FAILED_AFTER_AMBIGUOUS_RETRY,
+): void {
+  if (!err || typeof err !== "object") {
+    return;
+  }
+  Object.defineProperty(err, marker, {
+    value: true,
+    configurable: true,
+  });
+}
+
+function hasPreviewEditFailureKind(
+  err: unknown,
+  marker: typeof PREVIEW_EDIT_FAILED_AFTER_AMBIGUOUS_RETRY,
+): boolean {
+  return !!err && typeof err === "object" && Boolean((err as Record<PropertyKey, unknown>)[marker]);
 }
 
 export type LaneName = "answer" | "reasoning";
@@ -72,6 +147,7 @@ type CreateLaneTextDelivererParams = {
   activePreviewLifecycleByLane: Record<LaneName, LanePreviewLifecycle>;
   retainPreviewOnCleanupByLane: Record<LaneName, boolean>;
   draftMaxChars: number;
+  abortSignal?: AbortSignal;
   applyTextToPayload: (payload: ReplyPayload, text: string) => ReplyPayload;
   sendPayload: (payload: ReplyPayload) => Promise<boolean>;
   flushDraftLane: (lane: DraftLaneState) => Promise<void>;
@@ -198,6 +274,70 @@ export function createLaneTextDeliverer(params: CreateLaneTextDelivererParams) {
     );
   };
 
+  const retryRecoverablePreviewEdit = async (args: {
+    laneName: LaneName;
+    context: "final" | "update";
+    run: () => Promise<void>;
+  }) => {
+    let attempt = 0;
+    let previousRetryKind: "preconnect" | "ambiguous" | undefined;
+    while (true) {
+      try {
+        await args.run();
+        return;
+      } catch (err) {
+        attempt += 1;
+        const recoverable = isRecoverableTelegramNetworkError(err, { allowMessageMatch: true });
+        const currentRetryKind = !recoverable
+          ? undefined
+          : isSafeToRetrySendError(err)
+            ? "preconnect"
+            : "ambiguous";
+        const effectiveRetryKind =
+          currentRetryKind === "ambiguous" || previousRetryKind === "ambiguous"
+            ? "ambiguous"
+            : currentRetryKind;
+        if (previousRetryKind === "ambiguous" && currentRetryKind !== "ambiguous") {
+          markPreviewEditFailureKind(err, PREVIEW_EDIT_FAILED_AFTER_AMBIGUOUS_RETRY);
+        }
+        if (isAnyAbortError(err) && previousRetryKind) {
+          markPreviewEditAbortKind(
+            err,
+            previousRetryKind === "preconnect"
+              ? PREVIEW_EDIT_ABORTED_AFTER_PRECONNECT_FAILURE
+              : PREVIEW_EDIT_ABORTED_AFTER_AMBIGUOUS_RETRY,
+          );
+        }
+        if (
+          params.abortSignal?.aborted ||
+          isTelegramClientRejection(err) ||
+          !recoverable ||
+          attempt >= TELEGRAM_PREVIEW_EDIT_MAX_ATTEMPTS
+        ) {
+          throw err;
+        }
+        previousRetryKind = effectiveRetryKind;
+        const delayMs = computeBackoff(TELEGRAM_PREVIEW_EDIT_RETRY_POLICY, attempt);
+        params.log(
+          `telegram: ${args.laneName} preview ${args.context} edit hit recoverable network error; retrying in ${delayMs}ms (${String(err)})`,
+        );
+        try {
+          await sleepWithAbort(delayMs, params.abortSignal);
+        } catch (sleepErr) {
+          if (params.abortSignal?.aborted && isAnyAbortError(sleepErr)) {
+            markPreviewEditAbortKind(
+              sleepErr,
+              effectiveRetryKind === "preconnect"
+                ? PREVIEW_EDIT_ABORTED_AFTER_PRECONNECT_FAILURE
+                : PREVIEW_EDIT_ABORTED_AFTER_AMBIGUOUS_RETRY,
+            );
+          }
+          throw sleepErr;
+        }
+      }
+    }
+  };
+
   const tryMaterializeDraftPreviewForFinal = async (args: {
     lane: DraftLaneState;
     laneName: LaneName;
@@ -234,12 +374,17 @@ export function createLaneTextDeliverer(params: CreateLaneTextDelivererParams) {
     retainAlternatePreviewOnMissingTarget: boolean;
   }): Promise<PreviewEditResult> => {
     try {
-      await params.editPreview({
+      await retryRecoverablePreviewEdit({
         laneName: args.laneName,
-        messageId: args.messageId,
-        text: args.text,
-        previewButtons: args.previewButtons,
         context: args.context,
+        run: () =>
+          params.editPreview({
+            laneName: args.laneName,
+            messageId: args.messageId,
+            text: args.text,
+            previewButtons: args.previewButtons,
+            context: args.context,
+          }),
       });
       if (args.updateLaneSnapshot) {
         args.lane.lastPartialText = args.text;
@@ -262,6 +407,13 @@ export function createLaneTextDeliverer(params: CreateLaneTextDelivererParams) {
           params.markDelivered();
           return "retained";
         }
+        if (hasPreviewEditFailureKind(err, PREVIEW_EDIT_FAILED_AFTER_AMBIGUOUS_RETRY)) {
+          params.log(
+            `telegram: ${args.laneName} preview final edit failed after ambiguous network retry chain; keeping existing preview (${String(err)})`,
+          );
+          params.markDelivered();
+          return "retained";
+        }
         if (isSafeToRetrySendError(err)) {
           params.log(
             `telegram: ${args.laneName} preview final edit failed before reaching Telegram; falling back to standard send (${String(err)})`,
@@ -278,6 +430,25 @@ export function createLaneTextDeliverer(params: CreateLaneTextDelivererParams) {
           }
           params.log(
             `telegram: ${args.laneName} preview final edit target missing with no alternate preview; falling back to standard send (${String(err)})`,
+          );
+          return "fallback";
+        }
+        if (hasPreviewEditAbortKind(err, PREVIEW_EDIT_ABORTED_AFTER_PRECONNECT_FAILURE)) {
+          params.log(
+            `telegram: ${args.laneName} preview final edit aborted before completion; falling back to standard send (${String(err)})`,
+          );
+          return "fallback";
+        }
+        if (hasPreviewEditAbortKind(err, PREVIEW_EDIT_ABORTED_AFTER_AMBIGUOUS_RETRY)) {
+          params.log(
+            `telegram: ${args.laneName} preview final edit aborted after ambiguous network failure; keeping existing preview (${String(err)})`,
+          );
+          params.markDelivered();
+          return "retained";
+        }
+        if (isAnyAbortError(err)) {
+          params.log(
+            `telegram: ${args.laneName} preview final edit aborted before completion; falling back to standard send (${String(err)})`,
           );
           return "fallback";
         }

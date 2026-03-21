@@ -13,6 +13,17 @@ vi.mock("../../../src/infra/backoff.js", async (importOriginal) => {
 describe("createTelegramSendChatActionHandler", () => {
   const make401Error = () => new Error("401 Unauthorized");
   const make500Error = () => new Error("500 Internal Server Error");
+  const makeProxyHttpError = () =>
+    Object.assign(new Error("Network request for 'sendChatAction' failed!"), {
+      name: "HttpError",
+      error: Object.assign(new Error("502 Bad Gateway"), { error_code: 502 }),
+    });
+  const makeNetworkError = () =>
+    Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("connect timeout"), {
+        code: "UND_ERR_CONNECT_TIMEOUT",
+      }),
+    });
 
   it("calls sendChatActionFn on success", async () => {
     const fn = vi.fn().mockResolvedValue(true);
@@ -141,5 +152,171 @@ describe("createTelegramSendChatActionHandler", () => {
     // Suspended for all chats
     await handler.sendChatAction(444, "typing");
     expect(fn).toHaveBeenCalledTimes(3);
+  });
+
+  it("signals recoverable network failures after the configured threshold", async () => {
+    const fn = vi.fn().mockRejectedValue(makeNetworkError());
+    const logger = vi.fn();
+    const onRecoverableNetworkFailure = vi.fn();
+    const handler = createTelegramSendChatActionHandler({
+      sendChatActionFn: fn,
+      logger,
+      maxConsecutiveNetworkFailures: 2,
+      onRecoverableNetworkFailure,
+    });
+
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow("fetch failed");
+    expect(onRecoverableNetworkFailure).not.toHaveBeenCalled();
+
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow("fetch failed");
+    expect(onRecoverableNetworkFailure).toHaveBeenCalledTimes(1);
+    expect(onRecoverableNetworkFailure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        consecutiveFailures: 2,
+      }),
+    );
+
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow("fetch failed");
+    expect(onRecoverableNetworkFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it("resets the recoverable network failure signal after a success", async () => {
+    let callCount = 0;
+    const fn = vi.fn().mockImplementation(async () => {
+      callCount++;
+      if (callCount === 2 || callCount === 3 || callCount === 5 || callCount === 6) {
+        throw makeNetworkError();
+      }
+      return true;
+    });
+    const logger = vi.fn();
+    const onRecoverableNetworkFailure = vi.fn();
+    const handler = createTelegramSendChatActionHandler({
+      sendChatActionFn: fn,
+      logger,
+      maxConsecutiveNetworkFailures: 2,
+      onRecoverableNetworkFailure,
+    });
+
+    await handler.sendChatAction(123, "typing");
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow("fetch failed");
+    expect(onRecoverableNetworkFailure).not.toHaveBeenCalled();
+
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow("fetch failed");
+    expect(onRecoverableNetworkFailure).toHaveBeenCalledTimes(1);
+
+    await handler.sendChatAction(123, "typing");
+
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow("fetch failed");
+    expect(onRecoverableNetworkFailure).toHaveBeenCalledTimes(1);
+
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow("fetch failed");
+    expect(onRecoverableNetworkFailure).toHaveBeenCalledTimes(2);
+  });
+
+  it("resets the network failure streak when a 401 proves the network is healthy", async () => {
+    const errors = [makeNetworkError(), make401Error(), makeNetworkError()];
+    let callCount = 0;
+    const fn = vi.fn().mockImplementation(async () => {
+      const err = errors[callCount++];
+      if (err) throw err;
+      return true;
+    });
+    const logger = vi.fn();
+    const onRecoverableNetworkFailure = vi.fn();
+    const handler = createTelegramSendChatActionHandler({
+      sendChatActionFn: fn,
+      logger,
+      maxConsecutiveNetworkFailures: 2,
+      onRecoverableNetworkFailure,
+    });
+
+    // 1st: network error (consecutive = 1)
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow("fetch failed");
+    // 2nd: 401 — request reached Telegram, so network streak resets to 0
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow("401");
+    // 3rd: network error again (consecutive = 1, not 2)
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow("fetch failed");
+
+    // Callback should NOT have fired — the 401 broke the streak
+    expect(onRecoverableNetworkFailure).not.toHaveBeenCalled();
+  });
+
+  it("resets the network failure streak when another Telegram request proves the network is healthy", async () => {
+    const fn = vi.fn().mockRejectedValue(makeNetworkError());
+    const logger = vi.fn();
+    const onRecoverableNetworkFailure = vi.fn();
+    const handler = createTelegramSendChatActionHandler({
+      sendChatActionFn: fn,
+      logger,
+      maxConsecutiveNetworkFailures: 2,
+      onRecoverableNetworkFailure,
+    });
+
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow("fetch failed");
+    handler.noteNetworkHealthy();
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow("fetch failed");
+
+    expect(onRecoverableNetworkFailure).not.toHaveBeenCalled();
+  });
+
+  it("resets the network failure streak when a non-network Telegram rejection (429/403) proves the network is healthy", async () => {
+    const make429Error = () => new Error("429 Too Many Requests");
+    const errors = [makeNetworkError(), make429Error(), makeNetworkError()];
+    let callCount = 0;
+    const fn = vi.fn().mockImplementation(async () => {
+      const err = errors[callCount++];
+      if (err) throw err;
+      return true;
+    });
+    const logger = vi.fn();
+    const onRecoverableNetworkFailure = vi.fn();
+    const handler = createTelegramSendChatActionHandler({
+      sendChatActionFn: fn,
+      logger,
+      maxConsecutiveNetworkFailures: 2,
+      onRecoverableNetworkFailure,
+    });
+
+    // 1st: network error (consecutive = 1)
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow("fetch failed");
+    // 2nd: 429 — request reached Telegram, so network streak resets to 0
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow("429");
+    // 3rd: network error again (consecutive = 1, not 2)
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow("fetch failed");
+
+    // Callback should NOT have fired — the 429 broke the streak
+    expect(onRecoverableNetworkFailure).not.toHaveBeenCalled();
+  });
+
+  it("does not clear the outage streak on proxy-generated HTTP errors", async () => {
+    const errors = [makeNetworkError(), makeProxyHttpError(), makeNetworkError()];
+    let callCount = 0;
+    const fn = vi.fn().mockImplementation(async () => {
+      const err = errors[callCount++];
+      if (err) throw err;
+      return true;
+    });
+    const logger = vi.fn();
+    const onRecoverableNetworkFailure = vi.fn();
+    const handler = createTelegramSendChatActionHandler({
+      sendChatActionFn: fn,
+      logger,
+      maxConsecutiveNetworkFailures: 2,
+      onRecoverableNetworkFailure,
+    });
+
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow("fetch failed");
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow(
+      "Network request for 'sendChatAction' failed!",
+    );
+    await expect(handler.sendChatAction(123, "typing")).rejects.toThrow("fetch failed");
+
+    expect(onRecoverableNetworkFailure).toHaveBeenCalledTimes(1);
+    expect(onRecoverableNetworkFailure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        consecutiveFailures: 2,
+      }),
+    );
   });
 });

@@ -1,5 +1,6 @@
 import type { Bot } from "grammy";
 import { createFinalizableDraftLifecycle } from "openclaw/plugin-sdk/channel-lifecycle";
+import { computeBackoff, readErrorName, sleepWithAbort } from "openclaw/plugin-sdk/infra-runtime";
 import { resolveGlobalSingleton } from "openclaw/plugin-sdk/text-runtime";
 import { buildTelegramThreadParams, type TelegramThreadSpec } from "./bot/helpers.js";
 import { isSafeToRetrySendError, isTelegramClientRejection } from "./network-errors.js";
@@ -7,10 +8,20 @@ import { isSafeToRetrySendError, isTelegramClientRejection } from "./network-err
 const TELEGRAM_STREAM_MAX_CHARS = 4096;
 const DEFAULT_THROTTLE_MS = 1000;
 const TELEGRAM_DRAFT_ID_MAX = 2_147_483_647;
+const TELEGRAM_PREVIEW_RETRY_POLICY = {
+  initialMs: 1000,
+  maxMs: 10_000,
+  factor: 2,
+  jitter: 0.2,
+};
+const TELEGRAM_PREVIEW_MAX_ATTEMPTS = 4;
 const THREAD_NOT_FOUND_RE = /400:\s*Bad Request:\s*message thread not found/i;
 const DRAFT_METHOD_UNAVAILABLE_RE =
   /(unknown method|method .*not (found|available|supported)|unsupported)/i;
 const DRAFT_CHAT_UNSUPPORTED_RE = /(can't be used|can be used only)/i;
+const PREVIEW_RETRY_ABORTED_AFTER_PRECONNECT_FAILURE = Symbol(
+  "openclaw.telegram.preview-retry-aborted-after-preconnect-failure",
+);
 
 type TelegramSendMessageDraft = (
   chatId: number,
@@ -70,6 +81,43 @@ function shouldFallbackFromDraftTransport(err: unknown): boolean {
   return DRAFT_METHOD_UNAVAILABLE_RE.test(text) || DRAFT_CHAT_UNSUPPORTED_RE.test(text);
 }
 
+function markPreviewRetryAbortedAfterPreconnectFailure(err: unknown): void {
+  if (!err || typeof err !== "object") {
+    return;
+  }
+  Object.defineProperty(err, PREVIEW_RETRY_ABORTED_AFTER_PRECONNECT_FAILURE, {
+    value: true,
+    configurable: true,
+  });
+}
+
+function isPreviewRetryAbortedAfterPreconnectFailure(err: unknown): boolean {
+  return (
+    !!err &&
+    typeof err === "object" &&
+    Boolean((err as Record<PropertyKey, unknown>)[PREVIEW_RETRY_ABORTED_AFTER_PRECONNECT_FAILURE])
+  );
+}
+
+function isAbortError(err: unknown): boolean {
+  return readErrorName(err) === "AbortError";
+}
+
+function isWrappedAbortError(err: unknown): boolean {
+  return (
+    !!err &&
+    typeof err === "object" &&
+    "message" in err &&
+    typeof err.message === "string" &&
+    err.message.trim().toLowerCase() === "aborted" &&
+    isAbortError((err as Error).cause)
+  );
+}
+
+function isAnyAbortError(err: unknown): boolean {
+  return isAbortError(err) || isWrappedAbortError(err);
+}
+
 export type TelegramDraftStream = {
   update: (text: string) => void;
   flush: () => Promise<void>;
@@ -101,6 +149,7 @@ type SupersededTelegramPreview = {
 export function createTelegramDraftStream(params: {
   api: Bot["api"];
   chatId: number;
+  abortSignal?: AbortSignal;
   maxChars?: number;
   thread?: TelegramThreadSpec | null;
   previewTransport?: "auto" | "message" | "draft";
@@ -197,35 +246,82 @@ export function createTelegramDraftStream(params: {
       };
     }
   };
+  const retryPreviewPreConnect = async <T>(
+    operation: "draft send" | "message edit" | "message send",
+    fn: () => Promise<T>,
+  ): Promise<T> => {
+    let attempt = 0;
+    let previousFailureWasSafePreconnect = false;
+    while (true) {
+      try {
+        return await fn();
+      } catch (err) {
+        attempt += 1;
+        const safePreconnectFailure = isSafeToRetrySendError(err);
+        if (isAnyAbortError(err) && previousFailureWasSafePreconnect) {
+          markPreviewRetryAbortedAfterPreconnectFailure(err);
+        }
+        if (
+          params.abortSignal?.aborted ||
+          !safePreconnectFailure ||
+          attempt >= TELEGRAM_PREVIEW_MAX_ATTEMPTS
+        ) {
+          throw err;
+        }
+        previousFailureWasSafePreconnect = true;
+        const delayMs = computeBackoff(TELEGRAM_PREVIEW_RETRY_POLICY, attempt);
+        params.warn?.(
+          `telegram stream preview ${operation} failed before reaching Telegram; retrying in ${delayMs}ms (${String(err)})`,
+        );
+        try {
+          await sleepWithAbort(delayMs, params.abortSignal);
+        } catch (sleepErr) {
+          if (params.abortSignal?.aborted && isAnyAbortError(sleepErr)) {
+            markPreviewRetryAbortedAfterPreconnectFailure(sleepErr);
+          }
+          throw sleepErr;
+        }
+      }
+    }
+  };
   const sendMessageTransportPreview = async ({
     renderedText,
     renderedParseMode,
     sendGeneration,
   }: PreviewSendParams): Promise<boolean> => {
     if (typeof streamMessageId === "number") {
-      if (renderedParseMode) {
-        await params.api.editMessageText(chatId, streamMessageId, renderedText, {
-          parse_mode: renderedParseMode,
-        });
-      } else {
-        await params.api.editMessageText(chatId, streamMessageId, renderedText);
-      }
+      const existingMessageId = streamMessageId;
+      await retryPreviewPreConnect("message edit", async () => {
+        if (renderedParseMode) {
+          await params.api.editMessageText(chatId, existingMessageId, renderedText, {
+            parse_mode: renderedParseMode,
+          });
+          return;
+        }
+        await params.api.editMessageText(chatId, existingMessageId, renderedText);
+      });
       return true;
     }
     messageSendAttempted = true;
     let sent: Awaited<ReturnType<typeof sendRenderedMessageWithThreadFallback>>["sent"];
     try {
-      ({ sent } = await sendRenderedMessageWithThreadFallback({
-        renderedText,
-        renderedParseMode,
-        fallbackWarnMessage:
-          "telegram stream preview send failed with message_thread_id, retrying without thread",
-      }));
+      ({ sent } = await retryPreviewPreConnect("message send", async () =>
+        sendRenderedMessageWithThreadFallback({
+          renderedText,
+          renderedParseMode,
+          fallbackWarnMessage:
+            "telegram stream preview send failed with message_thread_id, retrying without thread",
+        }),
+      ));
     } catch (err) {
       // Pre-connect failures (DNS, refused) and explicit Telegram rejections (4xx)
       // guarantee the message was never delivered — clear the flag so
       // sendMayHaveLanded() doesn't suppress fallback.
-      if (isSafeToRetrySendError(err) || isTelegramClientRejection(err)) {
+      if (
+        isSafeToRetrySendError(err) ||
+        isTelegramClientRejection(err) ||
+        isPreviewRetryAbortedAfterPreconnectFailure(err)
+      ) {
         messageSendAttempted = false;
       }
       throw err;
@@ -260,11 +356,13 @@ export function createTelegramDraftStream(params: {
         : {}),
       ...(renderedParseMode ? { parse_mode: renderedParseMode } : {}),
     };
-    await resolvedDraftApi!(
-      chatId,
-      draftId,
-      renderedText,
-      Object.keys(draftParams).length > 0 ? draftParams : undefined,
+    await retryPreviewPreConnect("draft send", async () =>
+      resolvedDraftApi!(
+        chatId,
+        draftId,
+        renderedText,
+        Object.keys(draftParams).length > 0 ? draftParams : undefined,
+      ),
     );
     return true;
   };
