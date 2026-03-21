@@ -43,7 +43,7 @@ The hooks system allows you to:
 
 OpenClaw ships with four bundled hooks that are automatically discovered:
 
-- **💾 session-memory**: Saves session context to your agent workspace (default `~/.openclaw/workspace/memory/`) when you issue `/new`
+- **💾 session-memory**: Saves session context to your agent workspace (default `~/.openclaw/workspace/memory/`) when you issue `/new` or `/reset`, or when the session rotates automatically due to idle/daily reset
 - **📎 bootstrap-extra-files**: Injects additional workspace bootstrap files from configured glob/path patterns during `agent:bootstrap`
 - **📝 command-logger**: Logs all command events to `~/.openclaw/logs/commands.log`
 - **🚀 boot-md**: Runs `BOOT.md` when the gateway starts (requires internal hooks enabled)
@@ -250,6 +250,8 @@ Triggered when agent commands are issued:
 
 ### Session Events
 
+- **`session:daily_reset`**: When a stale session is rotated by the daily reset policy
+- **`session:idle_reset`**: When a stale session is rotated by the idle timeout policy
 - **`session:compact:before`**: Right before compaction summarizes history
 - **`session:compact:after`**: After compaction completes with summary metadata
 
@@ -571,9 +573,9 @@ openclaw hooks disable command-logger
 
 ### session-memory
 
-Saves session context to memory when you issue `/new`.
+Saves session context to memory when you issue `/new` or `/reset`, or when the session rotates automatically after idle/daily reset.
 
-**Events**: `command:new`
+**Events**: `command:new`, `command:reset`, `session:idle_reset`, `session:daily_reset`
 
 **Requirements**: `workspace.dir` must be configured
 

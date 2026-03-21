@@ -6,6 +6,7 @@ import * as bootstrapCache from "../../agents/bootstrap-cache.js";
 import { buildModelAliasIndex } from "../../agents/model-selection.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import type { SessionEntry } from "../../config/sessions.js";
+import { clearInternalHooks, registerInternalHook } from "../../hooks/internal-hooks.js";
 import { formatZonedTimestamp } from "../../infra/format-time/format-datetime.ts";
 import {
   __testing as sessionBindingTesting,
@@ -863,6 +864,7 @@ describe("initSessionState reset policy", () => {
 
   afterEach(() => {
     clearBootstrapSnapshotOnSessionRolloverSpy.mockRestore();
+    clearInternalHooks();
     vi.useRealTimers();
   });
 
@@ -892,6 +894,52 @@ describe("initSessionState reset policy", () => {
     expect(clearBootstrapSnapshotOnSessionRolloverSpy).toHaveBeenCalledWith({
       sessionKey,
       previousSessionId: existingSessionId,
+    });
+  });
+
+  it("emits session:daily_reset internal hooks for stale daily sessions", async () => {
+    vi.setSystemTime(new Date(2026, 0, 18, 5, 0, 0));
+    const root = await makeCaseDir("openclaw-reset-daily-hook-");
+    const storePath = path.join(root, "sessions.json");
+    const sessionKey = "agent:main:whatsapp:dm:daily-hook";
+    const existingSessionId = "daily-hook-session-id";
+    const captured: Array<{
+      action: string;
+      sessionKey: string;
+      context: Record<string, unknown>;
+    }> = [];
+    registerInternalHook("session:daily_reset", async (event) => {
+      captured.push(event);
+    });
+
+    await writeSessionStoreFast(storePath, {
+      [sessionKey]: {
+        sessionId: existingSessionId,
+        updatedAt: new Date(2026, 0, 18, 3, 0, 0).getTime(),
+      },
+    });
+
+    const cfg = {
+      agents: { defaults: { workspace: root } },
+      session: { store: storePath },
+    } as OpenClawConfig;
+    const result = await initSessionState({
+      ctx: { Body: "hello", SessionKey: sessionKey, Surface: "telegram" },
+      cfg,
+      commandAuthorized: true,
+    });
+
+    expect(result.isNewSession).toBe(true);
+    expect(captured).toHaveLength(1);
+    expect(captured[0]).toMatchObject({
+      action: "daily_reset",
+      sessionKey,
+      context: expect.objectContaining({
+        commandSource: "telegram",
+        workspaceDir: root,
+        previousSessionEntry: expect.objectContaining({ sessionId: existingSessionId }),
+        sessionEntry: expect.objectContaining({ sessionId: result.sessionId }),
+      }),
     });
   });
 
@@ -948,6 +996,127 @@ describe("initSessionState reset policy", () => {
 
     expect(result.isNewSession).toBe(true);
     expect(result.sessionId).not.toBe(existingSessionId);
+  });
+
+  it("emits session:idle_reset internal hooks when idle expiry rotates a session", async () => {
+    vi.setSystemTime(new Date(2026, 0, 18, 5, 30, 0));
+    const root = await makeCaseDir("openclaw-reset-idle-hook-");
+    const storePath = path.join(root, "sessions.json");
+    const sessionKey = "agent:main:whatsapp:dm:idle-hook";
+    const existingSessionId = "idle-hook-session-id";
+    const captured: Array<{
+      action: string;
+      sessionKey: string;
+      context: Record<string, unknown>;
+    }> = [];
+    registerInternalHook("session:idle_reset", async (event) => {
+      captured.push(event);
+    });
+
+    await writeSessionStoreFast(storePath, {
+      [sessionKey]: {
+        sessionId: existingSessionId,
+        updatedAt: new Date(2026, 0, 18, 4, 45, 0).getTime(),
+      },
+    });
+
+    const cfg = {
+      agents: { defaults: { workspace: root } },
+      session: {
+        store: storePath,
+        reset: { mode: "daily", atHour: 4, idleMinutes: 30 },
+      },
+    } as OpenClawConfig;
+    const result = await initSessionState({
+      ctx: { Body: "hello", SessionKey: sessionKey, Surface: "telegram" },
+      cfg,
+      commandAuthorized: true,
+    });
+
+    expect(result.isNewSession).toBe(true);
+    expect(captured).toHaveLength(1);
+    expect(captured[0]).toMatchObject({
+      action: "idle_reset",
+      sessionKey,
+      context: expect.objectContaining({
+        commandSource: "telegram",
+        workspaceDir: root,
+        previousSessionEntry: expect.objectContaining({ sessionId: existingSessionId }),
+        sessionEntry: expect.objectContaining({ sessionId: result.sessionId }),
+      }),
+    });
+  });
+
+  it("emits automatic reset hooks before archiving legacy transcripts", async () => {
+    vi.setSystemTime(new Date(2026, 0, 18, 5, 0, 0));
+    const root = await makeCaseDir("openclaw-reset-daily-memory-");
+    const storePath = path.join(root, "sessions.json");
+    const sessionsDir = path.join(root, "sessions");
+    await fs.mkdir(sessionsDir, { recursive: true });
+
+    const sessionKey = "agent:main:whatsapp:dm:daily-memory";
+    const existingSessionId = "daily-memory-session-id";
+    await fs.writeFile(
+      path.join(sessionsDir, `${existingSessionId}.jsonl`),
+      [
+        JSON.stringify({
+          type: "session",
+          version: 3,
+          id: existingSessionId,
+          timestamp: new Date().toISOString(),
+          cwd: process.cwd(),
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "m1",
+          parentId: null,
+          timestamp: new Date().toISOString(),
+          message: { role: "user", content: "Remember this after automatic reset" },
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "m2",
+          parentId: "m1",
+          timestamp: new Date().toISOString(),
+          message: { role: "assistant", content: "Recovered from pre-archive transcript" },
+        }),
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+
+    await writeSessionStoreFast(storePath, {
+      [sessionKey]: {
+        sessionId: existingSessionId,
+        updatedAt: new Date(2026, 0, 18, 3, 0, 0).getTime(),
+      },
+    });
+
+    const { default: sessionMemoryHandler } =
+      await import("../../hooks/bundled/session-memory/handler.js");
+    registerInternalHook("session:daily_reset", sessionMemoryHandler);
+
+    const cfg = {
+      agents: { defaults: { workspace: root } },
+      session: { store: storePath },
+    } as OpenClawConfig;
+
+    await initSessionState({
+      ctx: { Body: "hello", SessionKey: sessionKey, Surface: "telegram" },
+      cfg,
+      commandAuthorized: true,
+    });
+
+    const memoryDir = path.join(root, "memory");
+    const memoryFiles = await fs.readdir(memoryDir);
+    expect(memoryFiles).toHaveLength(1);
+
+    const memoryContent = await fs.readFile(path.join(memoryDir, memoryFiles[0]), "utf-8");
+    expect(memoryContent).toContain("user: Remember this after automatic reset");
+    expect(memoryContent).toContain("assistant: Recovered from pre-archive transcript");
+
+    const sessionFiles = await fs.readdir(sessionsDir);
+    expect(sessionFiles).toContain(`${existingSessionId}.jsonl`);
   });
 
   it("uses per-type overrides for thread sessions", async () => {

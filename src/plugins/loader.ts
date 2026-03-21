@@ -1,7 +1,7 @@
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createJiti } from "jiti";
 import type { ChannelPlugin } from "../channels/plugins/types.js";
 import type { OpenClawConfig } from "../config/config.js";
 import { isChannelConfigured } from "../config/plugin-auto-enable.js";
@@ -93,6 +93,10 @@ export class PluginLoadFailureError extends Error {
 const MAX_PLUGIN_REGISTRY_CACHE_ENTRIES = 128;
 const registryCache = new Map<string, PluginRegistry>();
 const openAllowlistWarningCache = new Set<string>();
+const requireFromLoader = createRequire(import.meta.url);
+
+type CreateJitiFactory = typeof import("jiti").createJiti;
+
 const LAZY_RUNTIME_REFLECTION_KEYS = [
   "version",
   "config",
@@ -119,6 +123,43 @@ const defaultLogger = () => createSubsystemLogger("plugins");
 
 function resolveLoaderModulePath(params: LoaderModuleResolveParams = {}): string {
   return params.modulePath ?? fileURLToPath(params.moduleUrl ?? import.meta.url);
+}
+
+export function resolveCreateJitiExport(moduleExport: unknown): CreateJitiFactory | null {
+  if (typeof moduleExport === "function") {
+    return moduleExport as CreateJitiFactory;
+  }
+  if (!moduleExport || typeof moduleExport !== "object") {
+    return null;
+  }
+  const record = moduleExport as Record<string, unknown>;
+  if (typeof record.createJiti === "function") {
+    return record.createJiti as CreateJitiFactory;
+  }
+  if (typeof record.default === "function") {
+    return record.default as CreateJitiFactory;
+  }
+  if (!record.default || typeof record.default !== "object") {
+    return null;
+  }
+  const nestedDefault = record.default as Record<string, unknown>;
+  return typeof nestedDefault.createJiti === "function"
+    ? (nestedDefault.createJiti as CreateJitiFactory)
+    : null;
+}
+
+let cachedCreateJitiFactory: CreateJitiFactory | null = null;
+
+function getCreateJiti(): CreateJitiFactory {
+  if (cachedCreateJitiFactory) {
+    return cachedCreateJitiFactory;
+  }
+  const resolved = resolveCreateJitiExport(requireFromLoader("jiti"));
+  if (!resolved) {
+    throw new TypeError("jiti does not expose createJiti()");
+  }
+  cachedCreateJitiFactory = resolved;
+  return resolved;
 }
 
 const resolvePluginSdkAlias = (params: LoaderModuleResolveParams = {}): string | null =>
@@ -201,6 +242,7 @@ export const __testing = {
   listPluginSdkAliasCandidates,
   listPluginSdkExportedSubpaths,
   resolveExtensionApiAlias,
+  resolveCreateJitiExport,
   resolvePluginSdkScopedAliasMap,
   resolvePluginSdkAliasCandidateOrder,
   resolvePluginSdkAliasFile,
@@ -743,7 +785,7 @@ export function loadOpenClawPlugins(options: PluginLoadOptions = {}): PluginRegi
   // NOTE: `activate` is intentionally excluded from the cache key. All non-activating
   // (snapshot) callers pass `cache: false` via loadOnboardingPluginRegistry(), so they
   // never read from or write to the cache. Including `activate` here would be misleading
-  // — it would imply mixed-activate caching is supported, when in practice it is not.
+  // ??it would imply mixed-activate caching is supported, when in practice it is not.
   const cacheKey = buildCacheKey({
     workspaceDir: options.workspaceDir,
     plugins: normalized,
@@ -778,7 +820,7 @@ export function loadOpenClawPlugins(options: PluginLoadOptions = {}): PluginRegi
   }
 
   // Lazy: avoid creating the Jiti loader when all plugins are disabled (common in unit tests).
-  const jitiLoaders = new Map<string, ReturnType<typeof createJiti>>();
+  const jitiLoaders = new Map<string, ReturnType<CreateJitiFactory>>();
   const getJiti = (modulePath: string) => {
     const tryNative = shouldPreferNativeJiti(modulePath);
     const aliasMap = buildPluginLoaderAliasMap(modulePath);
@@ -790,7 +832,7 @@ export function loadOpenClawPlugins(options: PluginLoadOptions = {}): PluginRegi
     if (cached) {
       return cached;
     }
-    const loader = createJiti(import.meta.url, {
+    const loader = getCreateJiti()(resolveLoaderModulePath(), {
       ...buildPluginLoaderJitiOptions(aliasMap),
       // Source .ts runtime shims import sibling ".js" specifiers that only exist
       // after build. Disable native loading for source entries so Jiti rewrites
