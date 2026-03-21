@@ -716,7 +716,17 @@ type SessionUsageCacheEntry = {
 };
 
 const sessionUsageCache = new Map<string, SessionUsageCacheEntry>();
-const MAX_SESSION_USAGE_CACHE_ENTRIES = 5000;
+const DEFAULT_SESSION_USAGE_CACHE_MAX_ENTRIES = 5000;
+let configuredSessionUsageCacheMaxEntries: number | undefined;
+
+export function setSessionUsageCacheMaxEntries(value: number | undefined) {
+  configuredSessionUsageCacheMaxEntries =
+    typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function getSessionUsageCacheMaxEntries(): number {
+  return configuredSessionUsageCacheMaxEntries ?? DEFAULT_SESSION_USAGE_CACHE_MAX_ENTRIES;
+}
 
 function getCachedSessionUsage(
   cacheKey: string,
@@ -746,7 +756,8 @@ function setCachedSessionUsage(
     mtimeMs: stat.mtimeMs,
     size: stat.size,
   });
-  while (sessionUsageCache.size > MAX_SESSION_USAGE_CACHE_ENTRIES) {
+  const maxEntries = getSessionUsageCacheMaxEntries();
+  while (sessionUsageCache.size > maxEntries) {
     const oldestKey = sessionUsageCache.keys().next().value;
     if (typeof oldestKey !== "string" || !oldestKey) {
       break;
@@ -796,6 +807,46 @@ export function readLatestSessionUsageFromTranscript(
     setCachedSessionUsage(filePath, stat, result);
   }
   return result;
+}
+
+export async function readLatestSessionUsageFromTranscriptAsync(
+  sessionId: string,
+  storePath: string | undefined,
+  sessionFile?: string,
+  agentId?: string,
+): Promise<SessionTranscriptUsageSnapshot | null> {
+  const filePath = findExistingTranscriptPath(sessionId, storePath, sessionFile, agentId);
+  if (!filePath) {
+    return null;
+  }
+
+  let stat: fs.Stats;
+  try {
+    stat = await fs.promises.stat(filePath);
+  } catch {
+    return null;
+  }
+
+  const cached = getCachedSessionUsage(filePath, stat);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  if (stat.size === 0) {
+    setCachedSessionUsage(filePath, stat, null);
+    return null;
+  }
+
+  try {
+    const chunk = await fs.promises.readFile(filePath, "utf-8");
+    const result = extractLatestUsageFromTranscriptChunk(chunk);
+    if (result !== null) {
+      setCachedSessionUsage(filePath, stat, result);
+    }
+    return result;
+  } catch {
+    return null;
+  }
 }
 
 const PREVIEW_READ_SIZES = [64 * 1024, 256 * 1024, 1024 * 1024];
