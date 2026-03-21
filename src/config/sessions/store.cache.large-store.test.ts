@@ -47,15 +47,18 @@ describe("Session Store Cache large store baseline", () => {
     storePath = path.join(testDir, "sessions.json");
     clearSessionStoreCacheForTest();
     delete process.env.OPENCLAW_SESSION_CACHE_TTL_MS;
+    delete process.env.OPENCLAW_SESSION_OBJECT_CACHE_MAX_BYTES;
   });
 
   afterEach(() => {
     clearSessionStoreCacheForTest();
     delete process.env.OPENCLAW_SESSION_CACHE_TTL_MS;
+    delete process.env.OPENCLAW_SESSION_OBJECT_CACHE_MAX_BYTES;
   });
 
-  it("keeps a >1 MB store in the write-through cache today", async () => {
+  it("keeps a >1 MB store in the write-through cache when the limit is raised", async () => {
     const store = createLargeSessionStore();
+    process.env.OPENCLAW_SESSION_OBJECT_CACHE_MAX_BYTES = String(LARGE_STORE_MIN_BYTES * 2);
 
     await saveSessionStore(storePath, store);
 
@@ -76,6 +79,7 @@ describe("Session Store Cache large store baseline", () => {
 
   it("falls back to disk for the same large store when cache TTL is disabled", async () => {
     const store = createLargeSessionStore();
+    process.env.OPENCLAW_SESSION_OBJECT_CACHE_MAX_BYTES = String(LARGE_STORE_MIN_BYTES * 2);
 
     await saveSessionStore(storePath, store);
 
