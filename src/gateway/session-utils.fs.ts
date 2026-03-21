@@ -724,7 +724,7 @@ export function setSessionUsageCacheMaxEntries(value: number | undefined) {
     typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
-function getSessionUsageCacheMaxEntries(): number {
+export function getSessionUsageCacheMaxEntries(): number {
   return configuredSessionUsageCacheMaxEntries ?? DEFAULT_SESSION_USAGE_CACHE_MAX_ENTRIES;
 }
 

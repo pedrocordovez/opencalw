@@ -50,6 +50,7 @@ import { normalizeSessionDeliveryFields } from "../utils/delivery-context.js";
 import { runTasksWithConcurrency } from "../utils/run-with-concurrency.js";
 import { estimateUsageCost, resolveModelCostConfig } from "../utils/usage-format.js";
 import {
+  getSessionUsageCacheMaxEntries,
   readLatestSessionUsageFromTranscript,
   readLatestSessionUsageFromTranscriptAsync,
   readSessionTitleFieldsFromTranscript,
@@ -1378,8 +1379,7 @@ export async function prewarmSessionUsageCache(params: {
   }
 
   const usageCount = toWarm.filter((t) => t.needsUsage).length;
-  const DEFAULT_CACHE_MAX = 5000;
-  const currentMax = cacheMaxEntries ?? DEFAULT_CACHE_MAX;
+  const currentMax = getSessionUsageCacheMaxEntries();
   if (usageCount > currentMax) {
     log.warn(
       `[sessions] prewarm: ${usageCount} sessions need usage warming but usageCacheMaxEntries is ${currentMax}. ` +
