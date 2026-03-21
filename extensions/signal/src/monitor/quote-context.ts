@@ -64,6 +64,11 @@ export function normalizeSignalQuoteId(rawId?: SignalQuote["id"]) {
   if (!trimmed) {
     return undefined;
   }
+  // Only accept decimal digit strings — reject hex (0x10), scientific (1e3),
+  // and other Number()-parseable formats that would normalize to a different ID.
+  if (!/^\d+$/.test(trimmed)) {
+    return undefined;
+  }
   const numeric = Number(trimmed);
   return Number.isInteger(numeric) && numeric > 0 ? String(numeric) : undefined;
 }
