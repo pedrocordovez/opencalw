@@ -49,13 +49,13 @@ import {
 import { normalizeSessionDeliveryFields } from "../utils/delivery-context.js";
 import { runTasksWithConcurrency } from "../utils/run-with-concurrency.js";
 import { estimateUsageCost, resolveModelCostConfig } from "../utils/usage-format.js";
+import type { SessionsListParams } from "./protocol/index.js";
 import {
   readLatestSessionUsageFromTranscript,
   readLatestSessionUsageFromTranscriptAsync,
   readSessionTitleFieldsFromTranscript,
   type SessionTranscriptUsageSnapshot,
 } from "./session-utils.fs.js";
-import type { SessionsListParams } from "./protocol/index.js";
 import type {
   GatewayAgentRow,
   GatewaySessionRow,
@@ -424,7 +424,13 @@ function resolveSessionEntryModelIdentity(params: {
   const sessionAgentId = normalizeAgentId(
     parseAgentSessionKey(params.key)?.agentId ?? resolveDefaultAgentId(params.cfg),
   );
-  const resolved = resolveSessionModelIdentityRef(params.cfg, params.entry, sessionAgentId);
+  const subagentRun = getSubagentRunByChildSessionKey(params.key);
+  const resolved = resolveSessionModelIdentityRef(
+    params.cfg,
+    params.entry,
+    sessionAgentId,
+    subagentRun?.model,
+  );
   return {
     provider: resolved.provider,
     model: resolved.model ?? DEFAULT_MODEL,
@@ -1422,19 +1428,18 @@ export function listSessionsFromStore(params: {
   const { cfg, storePath, store, opts } = params;
   const normalizedOpts = normalizeSessionsListOptions(opts);
 
-  let sessions = filterSessionListEntries(store, normalizedOpts)
-    .map(([key, entry]) =>
-      buildGatewaySessionRow({
-        cfg,
-        storePath,
-        store,
-        key,
-        entry,
-        now: normalizedOpts.now,
-        includeDerivedTitles: normalizedOpts.includeDerivedTitles,
-        includeLastMessage: normalizedOpts.includeLastMessage,
-      }),
-    );
+  let sessions = filterSessionListEntries(store, normalizedOpts).map(([key, entry]) =>
+    buildGatewaySessionRow({
+      cfg,
+      storePath,
+      store,
+      key,
+      entry,
+      now: normalizedOpts.now,
+      includeDerivedTitles: normalizedOpts.includeDerivedTitles,
+      includeLastMessage: normalizedOpts.includeLastMessage,
+    }),
+  );
   sessions = finalizeSessionListRows(sessions, normalizedOpts);
 
   return {
@@ -1460,36 +1465,35 @@ export async function listSessionsFromStoreAsync(params: {
   const normalizedOpts = normalizeSessionsListOptions(params.opts);
   const filteredEntries = filterSessionListEntries(params.store, normalizedOpts);
   const transcriptUsageByKey = new Map<string, GatewayTranscriptUsageFallback | null>();
-  const tasks = filteredEntries
-    .filter(([key, entry]) => {
-      const resolvedModel = resolveSessionEntryModelIdentity({
-        cfg: params.cfg,
-        key,
-        entry,
-      });
-      return shouldResolveTranscriptUsageFallback({
-        cfg: params.cfg,
-        entry,
-        fallbackProvider: resolvedModel.provider,
-        fallbackModel: resolvedModel.model,
-      });
-    })
-    .map(([key, entry]) => async () => {
-      const resolvedModel = resolveSessionEntryModelIdentity({
-        cfg: params.cfg,
-        key,
-        entry,
-      });
-      const usage = await resolveTranscriptUsageFallbackAsync({
-        cfg: params.cfg,
-        key,
-        entry,
-        storePath: params.storePath,
-        fallbackProvider: resolvedModel.provider,
-        fallbackModel: resolvedModel.model,
-      });
-      return { key, usage };
+  const entriesNeedingFallback = filteredEntries.flatMap(([key, entry]) => {
+    const resolvedModel = resolveSessionEntryModelIdentity({
+      cfg: params.cfg,
+      key,
+      entry,
     });
+    if (
+      !shouldResolveTranscriptUsageFallback({
+        cfg: params.cfg,
+        entry,
+        fallbackProvider: resolvedModel.provider,
+        fallbackModel: resolvedModel.model,
+      })
+    ) {
+      return [];
+    }
+    return [{ key, entry, resolvedModel }];
+  });
+  const tasks = entriesNeedingFallback.map(({ key, entry, resolvedModel }) => async () => {
+    const usage = await resolveTranscriptUsageFallbackAsync({
+      cfg: params.cfg,
+      key,
+      entry,
+      storePath: params.storePath,
+      fallbackProvider: resolvedModel.provider,
+      fallbackModel: resolvedModel.model,
+    });
+    return { key, usage };
+  });
 
   if (tasks.length > 0) {
     const { results } = await runTasksWithConcurrency({
