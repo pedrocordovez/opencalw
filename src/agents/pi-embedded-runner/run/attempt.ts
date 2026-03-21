@@ -102,6 +102,7 @@ import type { TranscriptPolicy } from "../../transcript-policy.js";
 import { resolveTranscriptPolicy } from "../../transcript-policy.js";
 import { DEFAULT_BOOTSTRAP_FILENAME } from "../../workspace.js";
 import { isRunnerAbortError } from "../abort.js";
+import { buildEmbeddedAssembleRuntimeContext } from "../assemble-runtime-context.js";
 import { appendCacheTtlTimestamp, isCacheTtlEligibleProvider } from "../cache-ttl.js";
 import type { CompactEmbeddedPiSessionParams } from "../compact.js";
 import { buildEmbeddedCompactionRuntimeContext } from "../compaction-runtime-context.js";
@@ -1561,6 +1562,23 @@ export function buildAfterTurnRuntimeContext(params: {
   });
 }
 
+/** Build runtime context passed into context-engine assemble hooks. */
+export function buildAssembleRuntimeContext(params: {
+  prompt?: string | null;
+  systemPromptText?: string | null;
+  systemPromptReport?: {
+    systemPrompt?: { chars?: number };
+    skills?: { promptChars?: number };
+    tools?: { listChars?: number; schemaChars?: number };
+  } | null;
+}) {
+  return buildEmbeddedAssembleRuntimeContext({
+    prompt: params.prompt,
+    systemPromptText: params.systemPromptText,
+    systemPromptReport: params.systemPromptReport,
+  });
+}
+
 function summarizeMessagePayload(msg: AgentMessage): { textChars: number; imageBlocks: number } {
   const content = (msg as { content?: unknown }).content;
   if (typeof content === "string") {
@@ -1937,6 +1955,13 @@ export async function runEmbeddedAttempt(
     const heartbeatPrompt = isDefaultAgent
       ? resolveHeartbeatPrompt(params.config?.agents?.defaults?.heartbeat?.prompt)
       : undefined;
+    const promptWithBootstrapWarning = prependBootstrapPromptWarning(
+      params.prompt,
+      bootstrapPromptWarning.lines,
+      {
+        preserveExactPrompt: heartbeatPrompt,
+      },
+    );
 
     const appendPrompt = buildEmbeddedSystemPrompt({
       workspaceDir: effectiveWorkspace,
@@ -2425,6 +2450,11 @@ export async function runEmbeddedAttempt(
               sessionKey: params.sessionKey,
               messages: activeSession.messages,
               tokenBudget: params.contextTokenBudget,
+              runtimeContext: buildAssembleRuntimeContext({
+                prompt: promptWithBootstrapWarning,
+                systemPromptText,
+                systemPromptReport,
+              }),
               model: params.modelId,
               ...(params.prompt !== undefined ? { prompt: params.prompt } : {}),
             });
@@ -2674,13 +2704,7 @@ export async function runEmbeddedAttempt(
 
         // Run before_prompt_build hooks to allow plugins to inject prompt context.
         // Legacy compatibility: before_agent_start is also checked for context fields.
-        let effectivePrompt = prependBootstrapPromptWarning(
-          params.prompt,
-          bootstrapPromptWarning.lines,
-          {
-            preserveExactPrompt: heartbeatPrompt,
-          },
-        );
+        let effectivePrompt = promptWithBootstrapWarning;
         const hookCtx = {
           agentId: hookAgentId,
           sessionKey: params.sessionKey,

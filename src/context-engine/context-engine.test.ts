@@ -77,6 +77,9 @@ class MockContextEngine implements ContextEngine {
     sessionKey?: string;
     messages: AgentMessage[];
     tokenBudget?: number;
+    runtimeContext?: Record<string, unknown>;
+    prompt?: string;
+    model?: string;
   }): Promise<AssembleResult> {
     return {
       messages: params.messages,
@@ -145,7 +148,9 @@ class LegacySessionKeyStrictEngine implements ContextEngine {
     sessionKey?: string;
     messages: AgentMessage[];
     tokenBudget?: number;
+    runtimeContext?: Record<string, unknown>;
     prompt?: string;
+    model?: string;
   }): Promise<AssembleResult> {
     this.assembleCalls.push({ ...params });
     this.rejectSessionKey(params);
@@ -192,6 +197,126 @@ class LegacySessionKeyStrictEngine implements ContextEngine {
   }
 }
 
+class LegacyRuntimeContextStrictEngine implements ContextEngine {
+  readonly info: ContextEngineInfo = {
+    id: "legacy-runtimecontext-strict",
+    name: "Legacy RuntimeContext Strict Engine",
+  };
+  readonly assembleCalls: Array<Record<string, unknown>> = [];
+
+  private rejectRuntimeContext(params: { runtimeContext?: Record<string, unknown> }): void {
+    if (Object.prototype.hasOwnProperty.call(params, "runtimeContext")) {
+      throw new Error("Unrecognized key(s) in object: 'runtimeContext'");
+    }
+  }
+
+  async ingest(_params: {
+    sessionId: string;
+    sessionKey?: string;
+    message: AgentMessage;
+    isHeartbeat?: boolean;
+  }): Promise<IngestResult> {
+    return { ingested: true };
+  }
+
+  async assemble(params: {
+    sessionId: string;
+    sessionKey?: string;
+    messages: AgentMessage[];
+    tokenBudget?: number;
+    runtimeContext?: Record<string, unknown>;
+    prompt?: string;
+    model?: string;
+  }): Promise<AssembleResult> {
+    this.assembleCalls.push({ ...params });
+    this.rejectRuntimeContext(params);
+    return {
+      messages: params.messages,
+      estimatedTokens: 9,
+    };
+  }
+
+  async compact(_params: {
+    sessionId: string;
+    sessionKey?: string;
+    sessionFile: string;
+    tokenBudget?: number;
+    compactionTarget?: "budget" | "threshold";
+    customInstructions?: string;
+    runtimeContext?: Record<string, unknown>;
+  }): Promise<CompactResult> {
+    return {
+      ok: true,
+      compacted: false,
+    };
+  }
+}
+
+class LegacySessionKeyAndRuntimeContextStrictEngine implements ContextEngine {
+  readonly info: ContextEngineInfo = {
+    id: "legacy-sessionkey-runtimecontext-strict",
+    name: "Legacy SessionKey + RuntimeContext Strict Engine",
+  };
+  readonly ingestCalls: Array<Record<string, unknown>> = [];
+  readonly assembleCalls: Array<Record<string, unknown>> = [];
+
+  private rejectSessionKey(params: { sessionKey?: string }): void {
+    if (Object.prototype.hasOwnProperty.call(params, "sessionKey")) {
+      throw new Error("Unrecognized key(s) in object: 'sessionKey'");
+    }
+  }
+
+  private rejectRuntimeContext(params: { runtimeContext?: Record<string, unknown> }): void {
+    if (Object.prototype.hasOwnProperty.call(params, "runtimeContext")) {
+      throw new Error("Unrecognized key(s) in object: 'runtimeContext'");
+    }
+  }
+
+  async ingest(params: {
+    sessionId: string;
+    sessionKey?: string;
+    message: AgentMessage;
+    isHeartbeat?: boolean;
+  }): Promise<IngestResult> {
+    this.ingestCalls.push({ ...params });
+    this.rejectSessionKey(params);
+    return { ingested: true };
+  }
+
+  async assemble(params: {
+    sessionId: string;
+    sessionKey?: string;
+    messages: AgentMessage[];
+    tokenBudget?: number;
+    runtimeContext?: Record<string, unknown>;
+    prompt?: string;
+    model?: string;
+  }): Promise<AssembleResult> {
+    this.assembleCalls.push({ ...params });
+    this.rejectSessionKey(params);
+    this.rejectRuntimeContext(params);
+    return {
+      messages: params.messages,
+      estimatedTokens: 11,
+    };
+  }
+
+  async compact(_params: {
+    sessionId: string;
+    sessionKey?: string;
+    sessionFile: string;
+    tokenBudget?: number;
+    compactionTarget?: "budget" | "threshold";
+    customInstructions?: string;
+    runtimeContext?: Record<string, unknown>;
+  }): Promise<CompactResult> {
+    return {
+      ok: true,
+      compacted: false,
+    };
+  }
+}
+
 class SessionKeyRuntimeErrorEngine implements ContextEngine {
   readonly info: ContextEngineInfo = {
     id: "sessionkey-runtime-error",
@@ -214,6 +339,9 @@ class SessionKeyRuntimeErrorEngine implements ContextEngine {
     sessionKey?: string;
     messages: AgentMessage[];
     tokenBudget?: number;
+    runtimeContext?: Record<string, unknown>;
+    prompt?: string;
+    model?: string;
   }): Promise<AssembleResult> {
     this.assembleCalls += 1;
     throw new Error(this.errorMessage);
@@ -257,6 +385,8 @@ class LegacyAssembleStrictEngine implements ContextEngine {
     messages: AgentMessage[];
     tokenBudget?: number;
     prompt?: string;
+    runtimeContext?: Record<string, unknown>;
+    model?: string;
   }): Promise<AssembleResult> {
     this.assembleCalls.push({ ...params });
     if (Object.prototype.hasOwnProperty.call(params, "sessionKey")) {
@@ -531,6 +661,69 @@ describe("Legacy sessionKey compatibility", () => {
     expect(strictEngine.ingestCalls[1]).not.toHaveProperty("sessionKey");
     expect(strictEngine.ingestCalls[2]).not.toHaveProperty("sessionKey");
     expect(strictEngine.ingestedMessages).toEqual([firstMessage, secondMessage]);
+  });
+
+  it("retries strict assemble once when runtimeContext is rejected and memoizes that field", async () => {
+    const engineId = `legacy-runtimecontext-${Date.now().toString(36)}`;
+    const strictEngine = new LegacyRuntimeContextStrictEngine();
+    registerContextEngine(engineId, () => strictEngine);
+
+    const engine = await resolveContextEngine(configWithSlot(engineId));
+    const runtimeContext = { reservedContextTokensEstimate: 321 };
+
+    const firstAssembled = await engine.assemble({
+      sessionId: "s1",
+      sessionKey: "agent:main:test",
+      messages: [makeMockMessage()],
+      runtimeContext,
+    });
+    const secondAssembled = await engine.assemble({
+      sessionId: "s1",
+      sessionKey: "agent:main:test",
+      messages: [makeMockMessage("assistant", "second")],
+      runtimeContext,
+    });
+
+    expect(firstAssembled.estimatedTokens).toBe(9);
+    expect(secondAssembled.estimatedTokens).toBe(9);
+    expect(strictEngine.assembleCalls).toHaveLength(3);
+    expect(strictEngine.assembleCalls[0]).toHaveProperty("runtimeContext", runtimeContext);
+    expect(strictEngine.assembleCalls[0]).toHaveProperty("sessionKey", "agent:main:test");
+    expect(strictEngine.assembleCalls[1]).not.toHaveProperty("runtimeContext");
+    expect(strictEngine.assembleCalls[1]).toHaveProperty("sessionKey", "agent:main:test");
+    expect(strictEngine.assembleCalls[2]).not.toHaveProperty("runtimeContext");
+    expect(strictEngine.assembleCalls[2]).toHaveProperty("sessionKey", "agent:main:test");
+  });
+
+  it("still discovers runtimeContext after sessionKey legacy mode was learned earlier", async () => {
+    const engineId = `legacy-sessionkey-runtimecontext-${Date.now().toString(36)}`;
+    const strictEngine = new LegacySessionKeyAndRuntimeContextStrictEngine();
+    registerContextEngine(engineId, () => strictEngine);
+
+    const engine = await resolveContextEngine(configWithSlot(engineId));
+    await engine.ingest({
+      sessionId: "s1",
+      sessionKey: "agent:main:test",
+      message: makeMockMessage("user", "first"),
+    });
+
+    const runtimeContext = { reservedContextTokensEstimate: 321 };
+    const assembled = await engine.assemble({
+      sessionId: "s1",
+      sessionKey: "agent:main:test",
+      messages: [makeMockMessage("assistant", "second")],
+      runtimeContext,
+    });
+
+    expect(assembled.estimatedTokens).toBe(11);
+    expect(strictEngine.ingestCalls).toHaveLength(2);
+    expect(strictEngine.ingestCalls[0]).toHaveProperty("sessionKey", "agent:main:test");
+    expect(strictEngine.ingestCalls[1]).not.toHaveProperty("sessionKey");
+    expect(strictEngine.assembleCalls).toHaveLength(2);
+    expect(strictEngine.assembleCalls[0]).not.toHaveProperty("sessionKey");
+    expect(strictEngine.assembleCalls[0]).toHaveProperty("runtimeContext", runtimeContext);
+    expect(strictEngine.assembleCalls[1]).not.toHaveProperty("sessionKey");
+    expect(strictEngine.assembleCalls[1]).not.toHaveProperty("runtimeContext");
   });
 
   it("retries strict maintain once and memoizes legacy mode there too", async () => {

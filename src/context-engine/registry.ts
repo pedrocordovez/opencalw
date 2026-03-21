@@ -1,6 +1,6 @@
 import type { OpenClawConfig } from "../config/config.js";
 import { defaultSlotIdForKey } from "../plugins/slots.js";
-import type { ContextEngine } from "./types.js";
+import type { ContextEngine, ContextEngineRuntimeContext } from "./types.js";
 
 /**
  * A factory that creates a ContextEngine instance.
@@ -23,23 +23,24 @@ const SESSION_KEY_COMPAT_METHODS = [
   "assemble",
   "compact",
 ] as const;
-const LEGACY_COMPAT_PARAMS = ["sessionKey", "prompt"] as const;
+const LEGACY_COMPAT_PARAMS = ["sessionKey", "prompt", "runtimeContext"] as const;
 const LEGACY_COMPAT_METHOD_KEYS = {
   bootstrap: ["sessionKey"],
-  maintain: ["sessionKey"],
+  maintain: ["sessionKey", "runtimeContext"],
   ingest: ["sessionKey"],
   ingestBatch: ["sessionKey"],
-  afterTurn: ["sessionKey"],
-  assemble: ["sessionKey", "prompt"],
-  compact: ["sessionKey"],
+  afterTurn: ["sessionKey", "runtimeContext"],
+  assemble: ["sessionKey", "prompt", "runtimeContext"],
+  compact: ["sessionKey", "runtimeContext"],
 } as const;
 
 type SessionKeyCompatMethodName = (typeof SESSION_KEY_COMPAT_METHODS)[number];
+type LegacyCompatKey = (typeof LEGACY_COMPAT_PARAMS)[number];
 type SessionKeyCompatParams = {
   sessionKey?: string;
   prompt?: string;
+  runtimeContext?: ContextEngineRuntimeContext;
 };
-type LegacyCompatKey = (typeof LEGACY_COMPAT_PARAMS)[number];
 type LegacyCompatParamMap = Partial<Record<LegacyCompatKey, unknown>>;
 
 function isSessionKeyCompatMethodName(value: PropertyKey): value is SessionKeyCompatMethodName {
@@ -104,26 +105,29 @@ function* iterateErrorChain(error: unknown) {
   }
 }
 
-const LEGACY_UNKNOWN_FIELD_PATTERNS: Record<LegacyCompatKey, readonly RegExp[]> = {
-  sessionKey: [
-    /\bunrecognized key(?:\(s\)|s)? in object:.*['"`]sessionKey['"`]/i,
-    /\badditional propert(?:y|ies)\b.*['"`]sessionKey['"`]/i,
-    /\bmust not have additional propert(?:y|ies)\b.*['"`]sessionKey['"`]/i,
-    /\b(?:unexpected|extraneous)\s+(?:property|properties|field|fields|key|keys)\b.*['"`]sessionKey['"`]/i,
-    /\b(?:unknown|invalid)\s+(?:property|properties|field|fields|key|keys)\b.*['"`]sessionKey['"`]/i,
-    /['"`]sessionKey['"`].*\b(?:was|is)\s+not allowed\b/i,
-    /"code"\s*:\s*"unrecognized_keys"[^]*"sessionKey"/i,
-  ],
-  prompt: [
-    /\bunrecognized key(?:\(s\)|s)? in object:.*['"`]prompt['"`]/i,
-    /\badditional propert(?:y|ies)\b.*['"`]prompt['"`]/i,
-    /\bmust not have additional propert(?:y|ies)\b.*['"`]prompt['"`]/i,
-    /\b(?:unexpected|extraneous)\s+(?:property|properties|field|fields|key|keys)\b.*['"`]prompt['"`]/i,
-    /\b(?:unknown|invalid)\s+(?:property|properties|field|fields|key|keys)\b.*['"`]prompt['"`]/i,
-    /['"`]prompt['"`].*\b(?:was|is)\s+not allowed\b/i,
-    /"code"\s*:\s*"unrecognized_keys"[^]*"prompt"/i,
-  ],
-} as const;
+function buildUnknownFieldPatterns(key: LegacyCompatKey): readonly RegExp[] {
+  return [
+    new RegExp(`\\bunrecognized key(?:\\(s\\)|s)? in object:.*['"\`]${key}['"\`]`, "i"),
+    new RegExp(`\\badditional propert(?:y|ies)\\b.*['"\`]${key}['"\`]`, "i"),
+    new RegExp(`\\bmust not have additional propert(?:y|ies)\\b.*['"\`]${key}['"\`]`, "i"),
+    new RegExp(
+      `\\b(?:unexpected|extraneous)\\s+(?:property|properties|field|fields|key|keys)\\b.*['"\`]${key}['"\`]`,
+      "i",
+    ),
+    new RegExp(
+      `\\b(?:unknown|invalid)\\s+(?:property|properties|field|fields|key|keys)\\b.*['"\`]${key}['"\`]`,
+      "i",
+    ),
+    new RegExp(`['"\`]${key}['"\`].*\\b(?:was|is)\\s+not allowed\\b`, "i"),
+    new RegExp(`"code"\\s*:\\s*"unrecognized_keys"[^]*"${key}"`, "i"),
+  ] as const;
+}
+
+const LEGACY_UNKNOWN_FIELD_PATTERNS = {
+  sessionKey: buildUnknownFieldPatterns("sessionKey"),
+  prompt: buildUnknownFieldPatterns("prompt"),
+  runtimeContext: buildUnknownFieldPatterns("runtimeContext"),
+} as const satisfies Record<LegacyCompatKey, readonly RegExp[]>;
 
 function isLegacyCompatUnknownFieldValidationMessage(
   message: string,
@@ -274,10 +278,10 @@ function wrapContextEngineWithSessionKeyCompat(engine: ContextEngine): ContextEn
       return (params: SessionKeyCompatParams) => {
         const method = value.bind(target) as (params: SessionKeyCompatParams) => unknown;
         const allowedKeys = LEGACY_COMPAT_METHOD_KEYS[property];
-        if (
-          isLegacy &&
-          allowedKeys.some((key) => rejectedKeys.has(key) && hasOwnLegacyCompatKey(params, key))
-        ) {
+        const presentCompatKeys = allowedKeys.filter((key) => hasOwnLegacyCompatKey(params, key));
+        const hasKnownRejectedKey = presentCompatKeys.some((key) => rejectedKeys.has(key));
+        const hasUntestedCompatKey = presentCompatKeys.some((key) => !rejectedKeys.has(key));
+        if (isLegacy && hasKnownRejectedKey && !hasUntestedCompatKey) {
           return method(withoutLegacyCompatKeys(params, rejectedKeys));
         }
         return invokeWithLegacyCompat(method, params, allowedKeys, {

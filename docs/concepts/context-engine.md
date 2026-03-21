@@ -128,7 +128,7 @@ export default function register(api) {
       return { ingested: true };
     },
 
-    async assemble({ sessionId, messages, tokenBudget }) {
+    async assemble({ sessionId, messages, tokenBudget, runtimeContext }) {
       // Return messages that fit the budget
       return {
         messages: buildContext(messages, tokenBudget),
@@ -180,6 +180,11 @@ Required members:
   tokens in the assembled context. OpenClaw uses this for compaction threshold
   decisions and diagnostic reporting.
 - `systemPromptAddition` (optional, `string`) — prepended to the system prompt.
+
+`assemble(params)` also receives an optional `runtimeContext` object. OpenClaw
+uses it to pass caller-owned budget signals such as system-prompt size,
+tool-schema size, and current prompt size so plugin engines can make more
+accurate token-budget decisions without having to guess from inside the plugin.
 
 Optional members:
 

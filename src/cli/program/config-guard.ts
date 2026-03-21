@@ -1,4 +1,6 @@
-import { readConfigFileSnapshot } from "../../config/config.js";
+import { existsSync } from "node:fs";
+import { resolveConfigPath } from "../../config/paths.js";
+import type { ConfigFileSnapshot } from "../../config/types.js";
 import type { RuntimeEnv } from "../../runtime.js";
 import { shouldMigrateStateFromPath } from "../argv.js";
 
@@ -16,20 +18,54 @@ const ALLOWED_INVALID_GATEWAY_SUBCOMMANDS = new Set([
   "restart",
 ]);
 let didRunDoctorConfigFlow = false;
-let configSnapshotPromise: Promise<Awaited<ReturnType<typeof readConfigFileSnapshot>>> | null =
-  null;
+let configIoModulePromise: Promise<typeof import("../../config/io.js")> | null = null;
+let configSnapshotPromise: Promise<ConfigFileSnapshot> | null = null;
+
+const READ_ONLY_FAST_PATH_COMMANDS = new Set(["status", "health", "sessions"]);
+const READ_ONLY_FAST_PATH_SUBCOMMANDS = {
+  gateway: new Set(["status"]),
+  config: new Set(["get", "unset"]),
+  models: new Set(["list", "status"]),
+} as const;
 
 function resetConfigGuardStateForTests() {
   didRunDoctorConfigFlow = false;
+  configIoModulePromise = null;
   configSnapshotPromise = null;
+}
+
+async function loadConfigIoModule() {
+  configIoModulePromise ??= import("../../config/io.js");
+  return await configIoModulePromise;
+}
+
+function isReadOnlyFastPathCommand(commandPath: string[]): boolean {
+  const commandName = commandPath[0];
+  if (!commandName) {
+    return false;
+  }
+  if (READ_ONLY_FAST_PATH_COMMANDS.has(commandName)) {
+    return true;
+  }
+  const subcommands =
+    READ_ONLY_FAST_PATH_SUBCOMMANDS[commandName as keyof typeof READ_ONLY_FAST_PATH_SUBCOMMANDS];
+  return Boolean(subcommands && commandPath[1] && subcommands.has(commandPath[1]));
+}
+
+function isConfigFileMissing(): boolean {
+  try {
+    return !existsSync(resolveConfigPath(process.env));
+  } catch {
+    return false;
+  }
 }
 
 async function getConfigSnapshot() {
   // Tests often mutate config fixtures; caching can make those flaky.
   if (process.env.VITEST === "true") {
-    return readConfigFileSnapshot();
+    return (await loadConfigIoModule()).readConfigFileSnapshot();
   }
-  configSnapshotPromise ??= readConfigFileSnapshot();
+  configSnapshotPromise ??= loadConfigIoModule().then((mod) => mod.readConfigFileSnapshot());
   return configSnapshotPromise;
 }
 
@@ -39,7 +75,10 @@ export async function ensureConfigReady(params: {
   suppressDoctorStdout?: boolean;
 }): Promise<void> {
   const commandPath = params.commandPath ?? [];
-  let preflightSnapshot: Awaited<ReturnType<typeof readConfigFileSnapshot>> | null = null;
+  if (isReadOnlyFastPathCommand(commandPath) && isConfigFileMissing()) {
+    return;
+  }
+  let preflightSnapshot: ConfigFileSnapshot | null = null;
   if (!didRunDoctorConfigFlow && shouldMigrateStateFromPath(commandPath)) {
     didRunDoctorConfigFlow = true;
     const runDoctorConfigPreflight = async () =>
