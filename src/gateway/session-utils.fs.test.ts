@@ -913,7 +913,6 @@ describe("readLatestSessionUsageFromTranscript cache", () => {
 
     readFileSpy.mockRestore();
   });
-});
 
   test("does not cache null from transient I/O errors", () => {
     const sessionId = "usage-cache-transient-error";
