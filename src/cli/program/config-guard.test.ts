@@ -3,13 +3,22 @@ import type { RuntimeEnv } from "../../runtime.js";
 
 const loadAndMaybeMigrateDoctorConfigMock = vi.hoisted(() => vi.fn());
 const readConfigFileSnapshotMock = vi.hoisted(() => vi.fn());
+const existsSyncMock = vi.hoisted(() => vi.fn(() => true));
 
 vi.mock("../../commands/doctor-config-preflight.js", () => ({
   runDoctorConfigPreflight: loadAndMaybeMigrateDoctorConfigMock,
 }));
 
-vi.mock("../../config/config.js", () => ({
+vi.mock("node:fs", () => ({
+  existsSync: existsSyncMock,
+}));
+
+vi.mock("../../config/io.js", () => ({
   readConfigFileSnapshot: readConfigFileSnapshotMock,
+}));
+
+vi.mock("../../config/paths.js", () => ({
+  resolveConfigPath: vi.fn(() => "/tmp/openclaw.json"),
 }));
 
 function makeSnapshot() {
@@ -82,6 +91,7 @@ describe("ensureConfigReady", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetConfigGuardStateForTests();
+    existsSyncMock.mockReturnValue(true);
     readConfigFileSnapshotMock.mockResolvedValue(makeSnapshot());
     loadAndMaybeMigrateDoctorConfigMock.mockImplementation(async () => ({
       snapshot: makeSnapshot(),
@@ -110,6 +120,14 @@ describe("ensureConfigReady", () => {
         invalidConfigNote: false,
       });
     }
+  });
+
+  it("skips config snapshot loading for read-only fast path commands when the config file is missing", async () => {
+    existsSyncMock.mockReturnValue(false);
+
+    await runEnsureConfigReady(["status"]);
+
+    expect(readConfigFileSnapshotMock).not.toHaveBeenCalled();
   });
 
   it("exits for invalid config on non-allowlisted commands", async () => {
