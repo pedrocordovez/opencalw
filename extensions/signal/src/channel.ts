@@ -35,8 +35,8 @@ import {
   resolveChannelMediaMaxBytes,
   type ChannelPlugin,
 } from "./runtime-api.js";
-import { resolveSignalQuoteParams } from "./send.js";
 import { getSignalRuntime } from "./runtime.js";
+import { resolveSignalQuoteParams } from "./send.js";
 import { signalSetupAdapter } from "./setup-core.js";
 import {
   collectSignalSecurityWarnings,
