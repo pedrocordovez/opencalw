@@ -1325,6 +1325,10 @@ export async function prewarmSessionUsageCache(params: {
   cfg: OpenClawConfig;
   log: { info: (...args: unknown[]) => void; warn: (...args: unknown[]) => void };
 }): Promise<void> {
+  // Yield to the event loop so the synchronous scan below does not
+  // block gateway startup when called fire-and-forget.
+  await Promise.resolve();
+
   const { cfg, log } = params;
   const cacheMaxEntries = cfg.gateway?.sessionsList?.usageCacheMaxEntries;
   if (cacheMaxEntries !== undefined) {
