@@ -67,6 +67,8 @@ export function normalizeReplyPayloadsForDelivery(
     );
     const hasMultipleMedia = (explicitMediaUrls?.length ?? 0) > 1;
     const resolvedMediaUrl = hasMultipleMedia ? undefined : explicitMediaUrl;
+    const resolvedReplyToId =
+      payload.replyToId === null ? null : (payload.replyToId ?? parsed.replyToId);
     const next: ReplyPayload = {
       ...payload,
       text:
@@ -76,7 +78,7 @@ export function normalizeReplyPayloadsForDelivery(
         }) ?? "",
       mediaUrls: mergedMedia.length ? mergedMedia : undefined,
       mediaUrl: resolvedMediaUrl,
-      replyToId: payload.replyToId ?? parsed.replyToId,
+      ...(resolvedReplyToId !== undefined ? { replyToId: resolvedReplyToId } : {}),
       replyToTag: payload.replyToTag || parsed.replyToTag,
       replyToCurrent: payload.replyToCurrent || parsed.replyToCurrent,
       audioAsVoice: Boolean(payload.audioAsVoice || parsed.audioAsVoice),
