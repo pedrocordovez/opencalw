@@ -280,6 +280,9 @@ struct OpenClawChatComposer: View {
                 },
                 onPasteImageAttachment: { data, fileName, mimeType in
                     self.viewModel.addImageAttachment(data: data, fileName: fileName, mimeType: mimeType)
+                },
+                onDropFileURLs: { urls in
+                    self.viewModel.addAttachments(urls: urls)
                 })
             .frame(minHeight: self.textMinHeight, idealHeight: self.textMinHeight, maxHeight: self.textMaxHeight)
             .padding(.horizontal, 4)
@@ -373,7 +376,11 @@ struct OpenClawChatComposer: View {
     }
 
     private var textMaxHeight: CGFloat {
+        #if os(macOS)
+        self.style == .onboarding ? 52 : .infinity
+        #else
         self.style == .onboarding ? 52 : 64
+        #endif
     }
 
     private var isComposerCompacted: Bool {
@@ -440,6 +447,7 @@ private struct ChatComposerTextView: NSViewRepresentable {
     @Binding var shouldFocus: Bool
     var onSend: () -> Void
     var onPasteImageAttachment: (_ data: Data, _ fileName: String, _ mimeType: String) -> Void
+    var onDropFileURLs: (([URL]) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -452,7 +460,7 @@ private struct ChatComposerTextView: NSViewRepresentable {
         textView.isAutomaticTextReplacementEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticSpellingCorrectionEnabled = false
-        textView.font = .systemFont(ofSize: 14, weight: .regular)
+        textView.font = .systemFont(ofSize: 13, weight: .regular)
         textView.textContainer?.lineBreakMode = .byWordWrapping
         textView.textContainer?.lineFragmentPadding = 0
         textView.textContainerInset = NSSize(width: 2, height: 4)
@@ -472,6 +480,7 @@ private struct ChatComposerTextView: NSViewRepresentable {
             self.onSend()
         }
         textView.onPasteImageAttachment = self.onPasteImageAttachment
+        textView.onDropFileURLs = self.onDropFileURLs
 
         let scroll = NSScrollView()
         scroll.drawsBackground = false
@@ -487,6 +496,7 @@ private struct ChatComposerTextView: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? ChatComposerNSTextView else { return }
         textView.onPasteImageAttachment = self.onPasteImageAttachment
+        textView.onDropFileURLs = self.onDropFileURLs
 
         if self.shouldFocus, let window = scrollView.window {
             window.makeFirstResponder(textView)
@@ -525,6 +535,19 @@ private struct ChatComposerTextView: NSViewRepresentable {
 private final class ChatComposerNSTextView: NSTextView {
     var onSend: (() -> Void)?
     var onPasteImageAttachment: ((_ data: Data, _ fileName: String, _ mimeType: String) -> Void)?
+    /// Callback to route dropped file URLs to the attachment handler instead of inserting as text.
+    var onDropFileURLs: (([URL]) -> Void)?
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let pboard = sender.draggingPasteboard
+        if let urls = pboard.readObjects(forClasses: [NSURL.self], options: [
+            .urlReadingFileURLsOnly: true
+        ]) as? [URL], !urls.isEmpty, let handler = self.onDropFileURLs {
+            handler(urls)
+            return true
+        }
+        return super.performDragOperation(sender)
+    }
 
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
         var types = super.readablePasteboardTypes

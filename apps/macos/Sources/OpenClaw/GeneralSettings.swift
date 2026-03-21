@@ -53,6 +53,11 @@ struct GeneralSettings: View {
                         binding: self.$state.iconAnimationsEnabled)
 
                     SettingsToggleRow(
+                        title: "Show system messages",
+                        subtitle: "Show internal system messages in the chat window.",
+                        binding: self.$state.showSystemMessages)
+
+                    SettingsToggleRow(
                         title: "Allow Canvas",
                         subtitle: "Allow the agent to show and control the Canvas panel.",
                         binding: self.$state.canvasEnabled)
@@ -66,6 +71,13 @@ struct GeneralSettings: View {
                         title: "Enable Peekaboo Bridge",
                         subtitle: "Allow signed tools (e.g. `peekaboo`) to drive UI automation via PeekabooBridge.",
                         binding: self.$state.peekabooBridgeEnabled)
+
+                    if voiceWakeSupported {
+                        SettingsToggleRow(
+                            title: "Talk Mode",
+                            subtitle: "Enable hands-free voice conversation with your assistant.",
+                            binding: self.talkBinding)
+                    }
 
                     SettingsToggleRow(
                         title: "Enable debug tools",
@@ -99,6 +111,14 @@ struct GeneralSettings: View {
         Binding(
             get: { !self.state.isPaused },
             set: { self.state.isPaused = !$0 })
+    }
+
+    private var talkBinding: Binding<Bool> {
+        Binding(
+            get: { self.state.talkEnabled },
+            set: { newValue in
+                Task { await self.state.setTalkEnabled(newValue) }
+            })
     }
 
     private var connectionSection: some View {
