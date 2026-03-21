@@ -273,8 +273,8 @@ class InvokeDispatcher(
           null
         } else {
           GatewaySession.InvokeResult.error(
-            code = "SMS_UNAVAILABLE",
-            message = "SMS_UNAVAILABLE: SMS not available on this device",
+            code = "SMS_PERMISSION_REQUIRED",
+            message = "SMS_PERMISSION_REQUIRED: grant READ_SMS permission",
           )
         }
       InvokeCommandAvailability.CallLogAvailable ->
