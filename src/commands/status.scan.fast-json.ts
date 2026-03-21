@@ -85,6 +85,16 @@ function shouldCollectPluginCompatibility(cfg: OpenClawConfig): boolean {
   return existsSync(resolveConfigPath(process.env));
 }
 
+function shouldIncludeRegistryUpdateCheck(params: { cfg: OpenClawConfig; all?: boolean }): boolean {
+  if (params.all) {
+    return true;
+  }
+  if (hasPotentialConfiguredChannels(params.cfg)) {
+    return true;
+  }
+  return existsSync(resolveConfigPath(process.env));
+}
+
 function resolveDefaultMemoryStorePath(agentId: string): string {
   return path.join(resolveStateDir(process.env, os.homedir), "memory", `${agentId}.sqlite`);
 }
@@ -153,7 +163,10 @@ export async function scanStatusJsonFast(
   const updatePromise = getUpdateCheckResult({
     timeoutMs: updateTimeoutMs,
     fetchGit: true,
-    includeRegistry: true,
+    // Keep the empty-config `status --json` startup path lean. The npm-latest
+    // lookup pulls in a heavier update graph and is most useful once the user
+    // actually has a configured install to inspect.
+    includeRegistry: shouldIncludeRegistryUpdateCheck({ cfg, all: opts.all }),
   });
   const agentStatusPromise = getAgentLocalStatuses(cfg);
   const summaryPromise = getStatusSummary({ config: cfg, sourceConfig: loadedRaw });

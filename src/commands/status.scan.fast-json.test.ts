@@ -162,6 +162,16 @@ vi.mock("../plugins/status.js", () => ({
 const { scanStatusJsonFast } = await import("./status.scan.fast-json.js");
 
 describe("scanStatusJsonFast", () => {
+  it("skips npm latest lookup for the empty-config status --json fast path", async () => {
+    await scanStatusJsonFast({}, {} as never);
+
+    expect(mocks.getUpdateCheckResult).toHaveBeenCalledWith({
+      timeoutMs: 2500,
+      fetchGit: true,
+      includeRegistry: false,
+    });
+  });
+
   it("skips memory inspection for the lean status --json fast path", async () => {
     const result = await scanStatusJsonFast({}, {} as never);
 
@@ -185,6 +195,11 @@ describe("scanStatusJsonFast", () => {
       }),
       agentId: "main",
       purpose: "status",
+    });
+    expect(mocks.getUpdateCheckResult).toHaveBeenCalledWith({
+      timeoutMs: 6500,
+      fetchGit: true,
+      includeRegistry: true,
     });
   });
 });
