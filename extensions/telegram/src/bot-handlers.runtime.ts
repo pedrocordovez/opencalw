@@ -1125,7 +1125,7 @@ export const registerTelegramHandlers = ({
       documentDebounceLane !== "forward"
     ) {
       const debounceLane = documentDebounceLane;
-      const docBatchKey = `doc:${chatId}:${resolvedThreadId ?? "main"}:${documentSenderId}:${debounceLane}`;
+      const docBatchKey = `doc:${chatId}:${resolvedThreadId ?? dmThreadId ?? "main"}:${documentSenderId}:${debounceLane}`;
       const existing = documentBatchBuffer.get(docBatchKey);
       if (existing) {
         clearTimeout(existing.timer);
@@ -1148,7 +1148,11 @@ export const registerTelegramHandlers = ({
     if (!(msg as { document?: unknown }).document && documentSenderId) {
       const forwardLane = resolveTelegramDebounceLane(msg);
       for (const [key, pendingEntry] of documentBatchBuffer) {
-        if (!key.startsWith(`doc:${chatId}:${resolvedThreadId ?? "main"}:${documentSenderId}:`)) {
+        if (
+          !key.startsWith(
+            `doc:${chatId}:${resolvedThreadId ?? dmThreadId ?? "main"}:${documentSenderId}:`,
+          )
+        ) {
           continue;
         }
         if (pendingEntry.messages.some((item) => item.debounceLane !== forwardLane)) {
