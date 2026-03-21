@@ -256,7 +256,7 @@ export function parseMergeForwardContent(params: {
               ? m.id
               : m.id?.open_id || m.id?.user_id || m.id?.union_id || "";
           const display = m.name && mId ? `${m.name}(${mId})` : m.name || mId || m.key;
-          resolved = resolved.replaceAll(m.key, `@${display}`);
+          resolved = resolved.replaceAll(m.key, () => `@${display}`);
         }
       }
     }
