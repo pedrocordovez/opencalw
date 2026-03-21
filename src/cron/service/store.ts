@@ -39,54 +39,13 @@ function resolveExternalRepairComputeBaseMs(params: {
   return Math.min(nowMs, normalizedReloadedUpdatedAtMs);
 }
 
-function hasPendingErrorBackoff(job: CronJob, nowMs: number): boolean {
-  const nextRunAtMs = job.state.nextRunAtMs;
-  if (typeof nextRunAtMs !== "number" || !Number.isFinite(nextRunAtMs) || nextRunAtMs <= nowMs) {
-    return false;
-  }
-  const consecutiveErrors = job.state.consecutiveErrors;
-  if (
-    typeof consecutiveErrors !== "number" ||
-    !Number.isFinite(consecutiveErrors) ||
-    consecutiveErrors <= 0
-  ) {
-    return false;
-  }
-  return job.state.lastStatus === "error";
-}
-
-function shouldRepairColdLoadNextRun(params: { job: CronJob; nowMs: number }): boolean {
-  const { job, nowMs } = params;
-  if (!job.enabled) {
-    return false;
-  }
-  if (typeof job.updatedAtMs !== "number" || !Number.isFinite(job.updatedAtMs)) {
-    return false;
-  }
-  const persistedNextRunAtMs = job.state.nextRunAtMs;
-  if (typeof persistedNextRunAtMs !== "number" || !Number.isFinite(persistedNextRunAtMs)) {
-    return false;
-  }
-  const normalizedUpdatedAtMs = Math.max(0, Math.floor(job.updatedAtMs));
-  // If a schedule edit happened after the persisted slot, the slot is stale
-  // even when it is already overdue at startup.
-  if (persistedNextRunAtMs <= nowMs) {
-    return normalizedUpdatedAtMs > persistedNextRunAtMs;
-  }
-  if (hasPendingErrorBackoff(job, nowMs)) {
-    return false;
-  }
-  const computeBaseMs = Math.min(nowMs, normalizedUpdatedAtMs);
-  return computeBaseMs < persistedNextRunAtMs;
-}
-
 function repairNextRunsAfterExternalReload(params: {
   state: CronServiceState;
   previousJobs: CronJob[] | undefined;
 }): boolean {
   const { state, previousJobs } = params;
   const skipRecomputeJobIds = state.skipNextReloadRepairRecomputeJobIds;
-  if (!state.store) {
+  if (!state.store || previousJobs === undefined) {
     return false;
   }
   if (skipRecomputeJobIds.size > 0) {
@@ -98,28 +57,32 @@ function repairNextRunsAfterExternalReload(params: {
     }
   }
 
-  const previousById = new Map((previousJobs ?? []).map((job) => [job.id, job]));
+  const previousById = new Map(previousJobs.map((job) => [job.id, job]));
   const now = state.deps.nowMs();
   let changed = false;
 
   for (const job of state.store.jobs) {
     const previous = previousById.get(job.id);
-    const coldLoadRepairCandidate =
-      previousJobs === undefined && shouldRepairColdLoadNextRun({ job, nowMs: now });
-    const scheduleChanged = previous ? !schedulesEqual(previous.schedule, job.schedule) : false;
-    const enabledChanged = previous ? previous.enabled !== job.enabled : false;
-    if (!scheduleChanged && !enabledChanged && !coldLoadRepairCandidate) {
+    if (!previous) {
+      continue;
+    }
+    if (typeof previous.state.runningAtMs === "number" && job.state.runningAtMs === undefined) {
+      job.state.runningAtMs = previous.state.runningAtMs;
+      changed = true;
+    }
+
+    const scheduleChanged = !schedulesEqual(previous.schedule, job.schedule);
+    const enabledChanged = previous.enabled !== job.enabled;
+    if (!scheduleChanged && !enabledChanged) {
       continue;
     }
 
     skipRecomputeJobIds.delete(job.id);
-    const computeBaseMs = coldLoadRepairCandidate
-      ? Math.min(now, Math.max(0, Math.floor(job.updatedAtMs)))
-      : resolveExternalRepairComputeBaseMs({
-          nowMs: now,
-          reloadedUpdatedAtMs: job.updatedAtMs,
-          previousUpdatedAtMs: previous?.updatedAtMs ?? Number.NEGATIVE_INFINITY,
-        });
+    const computeBaseMs = resolveExternalRepairComputeBaseMs({
+      nowMs: now,
+      reloadedUpdatedAtMs: job.updatedAtMs,
+      previousUpdatedAtMs: previous.updatedAtMs,
+    });
     let nextRunAtMs: number | undefined;
     try {
       nextRunAtMs = job.enabled ? computeJobNextRunAtMs(job, computeBaseMs) : undefined;
@@ -159,7 +122,6 @@ function repairNextRunsAfterExternalReload(params: {
         jobId: job.id,
         scheduleChanged,
         enabledChanged,
-        coldLoadRepairCandidate,
         computeBaseMs,
         nextRunAtMs: job.state.nextRunAtMs,
       },
