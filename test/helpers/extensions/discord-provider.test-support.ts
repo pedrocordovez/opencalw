@@ -346,15 +346,30 @@ vi.mock("@buape/carbon", () => {
     Default: 0,
     Reply: 19,
   };
+  class CheckboxGroup {}
+  class File {}
+  class Label {}
+  class LinkButton {}
+  class MediaGallery {}
+  class RadioGroup {}
+  class Section {}
+  class TextInput {}
+  class Thumbnail {}
+  const parseCustomId = (_id: string) => ({ baseId: _id });
   return {
     Client,
     Button,
     ChannelSelectMenu,
     ChannelType,
+    CheckboxGroup,
     Command,
     CommandWithSubcommands,
     Container,
     Embed,
+    File,
+    Label,
+    LinkButton,
+    MediaGallery,
     MentionableSelectMenu,
     Message,
     MessageCreateListener,
@@ -363,17 +378,22 @@ vi.mock("@buape/carbon", () => {
     MessageReactionRemoveListener,
     Modal,
     PresenceUpdateListener,
+    RadioGroup,
     RateLimitError,
     ReadyListener,
     RequestClient,
     Row,
     RoleSelectMenu,
+    Section,
     Separator,
     serializePayload: (payload: unknown) => payload,
     StringSelectMenu,
     TextDisplay,
+    TextInput,
     ThreadUpdateListener,
+    Thumbnail,
     UserSelectMenu,
+    parseCustomId,
   };
 });
 

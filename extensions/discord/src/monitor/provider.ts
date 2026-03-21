@@ -1033,6 +1033,7 @@ export async function monitorDiscordProvider(opts: MonitorDiscordOpts = {}) {
     });
   } finally {
     deactivateMessageHandler?.();
+    let drainTimedOut = false;
     if (waitForMessageHandlerIdle) {
       const idleTimeoutMs = resolveDiscordMessageHandlerIdleTimeoutMs(
         discordCfg.inboundWorker?.runTimeoutMs,
@@ -1045,7 +1046,18 @@ export async function monitorDiscordProvider(opts: MonitorDiscordOpts = {}) {
             ? `discord: inbound handler did not drain within ${idleTimeoutMs}ms during teardown; continuing shutdown`
             : `discord: inbound handler idle wait failed during teardown: ${formatErrorMessage(error)}`;
         runtime.log?.(warn(message));
+        if (error instanceof Error && error.message === "timeout") {
+          drainTimedOut = true;
+        }
       }
+    }
+    if (drainTimedOut) {
+      runtime.log?.(
+        warn(
+          "discord: deferring managed-identity cleanup by 5 000 ms to let in-flight inbound jobs finish",
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
     }
     forgetDiscordManagedBotIdentity({
       botUserId,
