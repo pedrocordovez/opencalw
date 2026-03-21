@@ -95,6 +95,22 @@ function markDelivered(progress: DeliveryProgress): void {
 const MEDIA_GROUP_MIN = 2;
 const MEDIA_GROUP_MAX = 10;
 
+/**
+ * Wraps a media loader with an in-memory cache keyed by URL so that media
+ * downloaded during the album groupability check can be reused by the per-item
+ * fallback without a second download.
+ */
+function createCachingMediaLoader(base: typeof loadWebMedia): typeof loadWebMedia {
+  const cache = new Map<string, Awaited<ReturnType<typeof loadWebMedia>>>();
+  return async (url, ...rest) => {
+    const cached = cache.get(url);
+    if (cached) return cached;
+    const result = await base(url, ...rest);
+    cache.set(url, result);
+    return result;
+  };
+}
+
 type GroupableMediaKind = "image" | "video";
 
 /** Returns true when the item count is in the 2-10 range and audioAsVoice is not requested.
@@ -218,13 +234,21 @@ async function deliverMediaGroupReply(params: {
   } else if (params.replyMarkup) {
     // No caption overflow, but buttons need a carrier message since
     // sendMediaGroup does not support reply_markup.
+    const buttonReplyTo = resolveReplyToForSend({
+      replyToId: params.replyToId,
+      replyToMode: params.replyToMode,
+      progress: params.progress,
+    });
     await sendTelegramText(params.bot, params.chatId, "\u200B", params.runtime, {
+      replyToMessageId: buttonReplyTo,
+      replyQuoteText: params.replyQuoteText,
       thread: params.thread,
       textMode: "html",
       plainText: "\u200B",
       silent: params.silent,
       replyMarkup: params.replyMarkup,
     });
+    markReplyApplied(params.progress, buttonReplyTo);
     markDelivered(params.progress);
   }
 
@@ -813,8 +837,14 @@ export async function deliverReplies(params: {
         });
       } else {
         // Try sending as a media group (album) when criteria are met.
+        // A caching loader is shared between the group attempt and the
+        // per-item fallback so that media downloaded during groupability
+        // validation is not re-fetched on fallback.
         let usedMediaGroup = false;
-        if (isGroupableMediaList(mediaList, reply)) {
+        const cachedLoader = isGroupableMediaList(mediaList, reply)
+          ? createCachingMediaLoader(mediaLoader)
+          : mediaLoader;
+        if (cachedLoader !== mediaLoader) {
           const groupResult = await deliverMediaGroupReply({
             reply,
             mediaList,
@@ -825,7 +855,7 @@ export async function deliverReplies(params: {
             tableMode: params.tableMode,
             mediaLocalRoots: params.mediaLocalRoots,
             chunkText,
-            mediaLoader,
+            mediaLoader: cachedLoader,
             linkPreview: params.linkPreview,
             silent: params.silent,
             replyQuoteText: params.replyQuoteText,
@@ -840,10 +870,6 @@ export async function deliverReplies(params: {
             usedMediaGroup = true;
           }
         }
-        // Fallback re-loads all media from scratch (including items already
-        // fetched during the album attempt). This is an accepted trade-off to
-        // keep deliverMediaGroupReply stateless; the late-fallback path is rare
-        // since isGroupableMediaList pre-filters by count and audioAsVoice.
         if (!usedMediaGroup) {
           firstDeliveredMessageId = await deliverMediaReply({
             reply,
@@ -855,7 +881,7 @@ export async function deliverReplies(params: {
             tableMode: params.tableMode,
             mediaLocalRoots: params.mediaLocalRoots,
             chunkText,
-            mediaLoader,
+            mediaLoader: cachedLoader,
             onVoiceRecording: params.onVoiceRecording,
             linkPreview: params.linkPreview,
             silent: params.silent,

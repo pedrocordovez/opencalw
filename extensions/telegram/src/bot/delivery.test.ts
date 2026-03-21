@@ -855,8 +855,7 @@ describe("deliverReplies", () => {
     });
     const bot = createBot({ sendAnimation, sendPhoto });
 
-    mockMediaLoad("a.gif", "image/gif", "gif1");
-    // Media group fallback re-loads (first item detected as GIF).
+    // Caching loader serves the GIF to both group attempt and per-item fallback.
     mockMediaLoad("a.gif", "image/gif", "gif1");
     mockMediaLoad("b.jpg", "image/jpeg", "img2");
 
@@ -1050,8 +1049,7 @@ describe("deliverReplies", () => {
       const bot = createBot({ sendMediaGroup, sendAnimation, sendPhoto });
 
       // First media is a GIF — detected during group loading, triggers fallback.
-      mockMediaLoad("anim.gif", "image/gif", "gif1");
-      // Per-item fallback will re-load the media.
+      // The caching loader serves already-loaded buffers to the per-item path.
       mockMediaLoad("anim.gif", "image/gif", "gif1");
       mockMediaLoad("b.jpg", "image/jpeg", "img1");
 
@@ -1080,8 +1078,7 @@ describe("deliverReplies", () => {
       const bot = createBot({ sendMediaGroup, sendPhoto, sendAudio });
 
       // First media is audio — not groupable.
-      mockMediaLoad("song.mp3", "audio/mpeg", "audio1");
-      // Per-item fallback re-loads.
+      // The caching loader serves already-loaded buffers to the per-item path.
       mockMediaLoad("song.mp3", "audio/mpeg", "audio1");
       mockMediaLoad("b.jpg", "image/jpeg", "img1");
 
@@ -1145,6 +1142,45 @@ describe("deliverReplies", () => {
         expect.objectContaining({
           reply_markup: {
             inline_keyboard: [[{ text: "Click", callback_data: "click" }]],
+          },
+        }),
+      );
+    });
+
+    it("button follow-up message preserves reply-to metadata", async () => {
+      const { runtime, sendMediaGroup, sendMessage, bot } = createMediaGroupHarness();
+
+      mockMediaLoad("a.jpg", "image/jpeg", "img1");
+      mockMediaLoad("b.jpg", "image/jpeg", "img2");
+
+      await deliverReplies({
+        ...baseDeliveryParams,
+        replies: [
+          {
+            mediaUrls: ["https://a.jpg", "https://b.jpg"],
+            text: "short",
+            replyToId: "600",
+            channelData: {
+              telegram: {
+                buttons: [[{ text: "OK", callback_data: "ok" }]],
+              },
+            },
+          },
+        ],
+        runtime,
+        bot,
+        replyToMode: "all",
+        mediaLoader: loadWebMedia,
+      });
+
+      expect(sendMediaGroup).toHaveBeenCalledTimes(1);
+      // Button carrier message should include reply_to_message_id.
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(sendMessage.mock.calls[0][2]).toEqual(
+        expect.objectContaining({
+          reply_to_message_id: 600,
+          reply_markup: {
+            inline_keyboard: [[{ text: "OK", callback_data: "ok" }]],
           },
         }),
       );
